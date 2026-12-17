@@ -20,6 +20,9 @@
    - 用 `expnote decide R3 revive --from F9 --reason "..."` 凭新证据复活进入**试用期**（默认只批 `1` 轮 `S` 档预算，且**试用期内禁止向下派生新 `flaw` 打补丁**）：
      - 验证有效（`log R3 --effect support`）→ 自动转正，火花标为 `verified`；
      - 假火花失败（`log R3 --effect refute/inconclusive`）→ 立刻亮红灯要求 `abandon`，自动把该火花标为 `disproved` 熄灯留疤，且**永久拦截用同一来源 `--from F9` 二次诈尸**。
+7. **跨项目私有实证增量推送（`[TEAM ALPHA]` + `expnote alpha`）**：
+   - 自动只读读取猫咖公共库 `proven_deltas` 表中经受控实验打败公开强基线的团队自研增量（`active`/`narrowed`），在 `init`、`route`、门禁拦截以及 `0->1` / `撞墙复审期` 自动推送到总览底部；进入 `1->10` 突破期自动收起避免干扰。
+   - 运行 `expnote alpha [delta_key]` 随时查看完整增益、诚实边界与源码复用入口。
 
 ## 构建与安装
 

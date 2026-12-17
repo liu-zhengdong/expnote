@@ -16,7 +16,8 @@ description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔�
 
 ## 2. 每轮标准节奏
 
-1. **开工前先抬头看路**：运行 `expnote`，一眼扫清 `phase`、`[YOU ARE HERE]`、`[EXCLUDED ROUTES & LESSONS]`、`[ROUTES]`、`[HIGHLIGHTS]`、`[ALERTS]` 与 `[BUDGET HINT]`。
+1. **开工前先抬头看路**：运行 `expnote`，一眼扫清 `phase`、`[YOU ARE HERE]`、`[EXCLUDED ROUTES & LESSONS]`、`[ROUTES]`、`[HIGHLIGHTS]`、`[ALERTS]`、`[BUDGET HINT]` 以及 `[TEAM ALPHA (proven_deltas)]`（随时可运行 `expnote alpha` 查看团队超越公开基线的私有实证增量与源码入口）。
+   - **站在团队已有增量上起跑**：立新路线 `expnote route` 或攻关核心矛盾前，必须先对照公开最强 SOTA 与 `expnote alpha` 中已有实证模块，优先直接复用/移植已有最强结构并标明验证边界；新考场跑完后按实测反哺更新 `proven_deltas`（打赢则扩充 `valid_scope` / `verified_projects`，失效则诚实收缩为 `narrowed` 或 `retired`）。
 2. **按 Meta Method 选下一刀实验**：
    - **随阶段翻转配比**：
      - `0->1 找范式期`（尚无路线在端到端见效）：~80% 预算做 `S` 档廉价杀手测试快速证伪，慎投 `M/L`。
@@ -54,6 +55,7 @@ expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
 expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
 expnote show <R#|F#>                      # 查看单节点完整实验、火花与决策历史
+expnote alpha [delta_key]                 # 查看公共库 proven_deltas 团队超越公开 SOTA 的私有实证增量与源码入口
 ```
 
 ## 5. 协作约定

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -185,5 +186,65 @@ func TestCLISparkAndFalseSparkDefenseEndToEnd(t *testing.T) {
 	code, _, errOut = runCLI(t, file, "decide", "R1", "revive", "--from", "F1", "--reason", "再试一次")
 	if code != ExitGate || !strings.Contains(errOut, "禁止用同一来源二次复活") {
 		t.Fatalf("expected ExitGate(2) blocking same-source re-revive, got %d (%s)", code, errOut)
+	}
+}
+
+func TestCLITeamAlphaPushAndAlphaCommand(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	dbFile := filepath.Join(t.TempDir(), "commons.db")
+	setupSQL := `
+CREATE TABLE proven_deltas (
+  delta_key TEXT PRIMARY KEY NOT NULL,
+  domain TEXT NOT NULL,
+  source_project TEXT NOT NULL,
+  beats_baseline TEXT NOT NULL,
+  our_delta TEXT NOT NULL,
+  proven_gain TEXT NOT NULL,
+  valid_scope TEXT NOT NULL,
+  code_ref TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  verified_projects TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO proven_deltas (delta_key, domain, source_project, beats_baseline, our_delta, proven_gain, valid_scope, code_ref, status, verified_projects)
+VALUES
+  ('ALPHA-ELASTIC', 'streaming-memory', 'wpf', '裸 Fast-Weight MLP', 'ElasticMemoryLayer 惊喜写门+对角用量保护', '3 种子 100%', '合成流已证，真实代码流待验', '/tmp/wpf/elastic.py', 'active', '["wpf"]'),
+  ('ALPHA-OLD', 'legacy', 'old', '基线', '已淘汰方案', '失效', '已淘汰', '/tmp/old.py', 'retired', '[]');
+`
+	if out, err := exec.Command("sqlite3", dbFile, setupSQL).CombinedOutput(); err != nil {
+		t.Fatalf("setup temp sqlite failed: %v (%s)", err, string(out))
+	}
+	t.Setenv("EXPNOTE_COMMONS_DB", dbFile)
+
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+	// 1. init automatically shows [TEAM ALPHA] (active only, not retired)
+	code, out, errOut := runCLI(t, file, "init", "新流式神经网络项目")
+	if code != ExitOK {
+		t.Fatalf("init failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "[TEAM ALPHA (proven_deltas)]") || !strings.Contains(out, "ALPHA-ELASTIC") || strings.Contains(out, "ALPHA-OLD") {
+		t.Fatalf("unexpected TEAM ALPHA output on init:\n%s", out)
+	}
+
+	// 2. `expnote alpha` prints full details including code_ref and valid_scope
+	code, alphaOut, errOut := runCLI(t, file, "alpha")
+	if code != ExitOK {
+		t.Fatalf("alpha failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(alphaOut, "源码复用入口: /tmp/wpf/elastic.py") || !strings.Contains(alphaOut, "诚实适用边界: 合成流已证") {
+		t.Fatalf("unexpected alpha output:\n%s", alphaOut)
+	}
+
+	// 3. Once a route reaches 1->10 breakthrough, plain `status` hides [TEAM ALPHA] to stay focused.
+	runCLI(t, file, "route", "主攻突破路线", "--e2e", "端到端考题")
+	runCLI(t, file, "log", "R1", "端到端首现显著正向增益", "--effect", "support", "--cost", "M")
+	code, stOut, _ := runCLI(t, file)
+	if code != ExitOK {
+		t.Fatalf("status failed: %d", code)
+	}
+	if strings.Contains(stOut, "[TEAM ALPHA") {
+		t.Fatalf("expected [TEAM ALPHA] hidden during 1->10 exploit phase, got:\n%s", stOut)
 	}
 }

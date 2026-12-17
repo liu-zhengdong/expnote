@@ -10,7 +10,10 @@ import (
 
 // RenderOptions controls overview rendering behavior.
 type RenderOptions struct {
-	ExpandClosed bool // when false (default), descendants of abandoned routes/flaws are collapsed
+	ExpandClosed bool                // when false (default), descendants of abandoned routes/flaws are collapsed
+	ForceAlpha   bool                // when true (e.g. init/route/gate), always display [TEAM ALPHA] if available
+	Deltas       []store.ProvenDelta // optional preloaded team alpha list; nil => auto-load when displayed
+	SkipAlpha    bool                // explicitly suppress [TEAM ALPHA]
 }
 
 // RenderOverview writes a compact, single-screen route-and-flaw overview.
@@ -146,6 +149,28 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		fmt.Fprintf(w, "\n[BUDGET HINT]\n")
 		for _, h := range hints {
 			fmt.Fprintf(w, "  -> %s\n", h)
+		}
+	}
+
+	// 7. Team Alpha (beats-SOTA proven increments from shared commons DB)
+	// Shown on init/route/gate, or whenever the project is in 0->1 explore / review-stall phase.
+	shouldShowAlpha := !opts.SkipAlpha && (opts.ForceAlpha || nb.ResearchPhase() != store.PhaseExploit)
+	if shouldShowAlpha {
+		deltas := opts.Deltas
+		if deltas == nil {
+			deltas = store.LoadProvenDeltas("")
+		}
+		if len(deltas) > 0 {
+			fmt.Fprintf(w, "\n[TEAM ALPHA (proven_deltas)]  (立路线/攻矛盾前优先对照团队已超越公开基线的实证增量)\n")
+			for _, d := range deltas {
+				statusTag := ""
+				if d.Status == "narrowed" {
+					statusTag = " [边界已收缩]"
+				}
+				fmt.Fprintf(w, "  ◆ %s [%s]%s: 胜过 %s -> %s\n",
+					d.DeltaKey, d.Domain, statusTag, truncate(d.BeatsBaseline, 32), truncate(d.OurDelta, 54))
+			}
+			fmt.Fprintf(w, "  (查看完整实证增益、适用边界与源码入口: expnote alpha)\n")
 		}
 	}
 }
@@ -397,4 +422,33 @@ func truncate(s string, maxRunes int) string {
 		return s
 	}
 	return string(r[:maxRunes-1]) + "…"
+}
+
+// RenderAlphaList prints full details of vetted proven deltas from the shared commons DB.
+func RenderAlphaList(w io.Writer, deltas []store.ProvenDelta, filterKey string) {
+	needle := strings.ToUpper(strings.TrimSpace(filterKey))
+	var shown int
+	for _, d := range deltas {
+		if needle != "" && strings.ToUpper(d.DeltaKey) != needle {
+			continue
+		}
+		if shown > 0 {
+			fmt.Fprintln(w)
+		}
+		shown++
+		fmt.Fprintf(w, "◆ %s  [%s | %s | 来源:%s]\n", d.DeltaKey, d.Domain, d.Status, d.SourceProject)
+		fmt.Fprintf(w, "  胜过公开基线: %s\n", d.BeatsBaseline)
+		fmt.Fprintf(w, "  我们的增量:   %s\n", d.OurDelta)
+		fmt.Fprintf(w, "  受控实证增益: %s\n", d.ProvenGain)
+		fmt.Fprintf(w, "  诚实适用边界: %s\n", d.ValidScope)
+		fmt.Fprintf(w, "  已验证项目:   %s\n", d.VerifiedProjects)
+		fmt.Fprintf(w, "  源码复用入口: %s\n", d.CodeRef)
+	}
+	if shown == 0 {
+		if needle != "" {
+			fmt.Fprintf(w, "(未找到私有增量 %q)\n", filterKey)
+		} else {
+			fmt.Fprintln(w, "(公共库 proven_deltas 暂无活跃私有增量)")
+		}
+	}
 }

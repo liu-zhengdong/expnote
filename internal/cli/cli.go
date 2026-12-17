@@ -54,6 +54,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdDecide(filePath, subArgs, stdout, stderr)
 	case "show":
 		return cmdShow(filePath, subArgs, stdout, stderr)
+	case "alpha":
+		return cmdAlpha(subArgs, stdout, stderr)
 	default:
 		if strings.HasPrefix(sub, "-") {
 			return cmdStatus(filePath, rest, stdout, stderr)
@@ -185,7 +187,7 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	fmt.Fprintf(stdout, "已初始化实验笔记本: %s\n\n", targetPath)
-	RenderOverview(stdout, nb)
+	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
 	return ExitOK
 }
 
@@ -260,7 +262,7 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	fmt.Fprintf(stdout, "已立路线 %s: %s\n\n", it.ID, it.Title)
-	RenderOverview(stdout, nb)
+	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
 	return ExitOK
 }
 
@@ -567,6 +569,16 @@ func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdAlpha(args []string, stdout, stderr io.Writer) int {
+	filterKey := ""
+	if len(args) > 0 {
+		filterKey = args[0]
+	}
+	deltas := store.LoadProvenDeltas("")
+	RenderAlphaList(stdout, deltas, filterKey)
+	return ExitOK
+}
+
 func loadNotebook(filePath string) (string, *store.Notebook, error) {
 	path, err := store.ResolvePath(filePath, "")
 	if err != nil {
@@ -584,7 +596,7 @@ func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) in
 	if errors.As(err, &gateErr) {
 		fmt.Fprintf(stderr, "✗ %s\n", gateErr.Error())
 		fmt.Fprintln(stdout)
-		RenderOverview(stdout, nb)
+		RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
 		return ExitGate
 	}
 	fmt.Fprintf(stderr, "错误: %v\n", err)
@@ -617,6 +629,7 @@ func printHelp(w io.Writer) {
           [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
                                             红灯/深挖/复活时的显式决策（abandon 须写 --lesson，revive 须带 --from 进试用期）
   expnote show <R#|F#>                      查看单条路线或矛盾的完整实验与决策历史
+  expnote alpha [delta_key]                 查看公共库 proven_deltas 团队超越公开基线的私有实证增量与源码入口
 
 退出码:
   0  正常

@@ -394,10 +394,204 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 	return it, nil
 }
 
+// NormalizeCost normalizes cost tiers (empty defaults to CostS).
+func NormalizeCost(raw string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "S", "SMALL":
+		return CostS, nil
+	case "M", "MEDIUM":
+		return CostM, nil
+	case "L", "LARGE":
+		return CostL, nil
+	default:
+		return "", fmt.Errorf("无效成本档位 %q，可选值: S | M | L", raw)
+	}
+}
+
+// EffectiveCost returns the normalized cost tier for a Run (backward compatible with empty Cost).
+func (r Run) EffectiveCost() string {
+	switch strings.ToUpper(strings.TrimSpace(r.Cost)) {
+	case CostM:
+		return CostM
+	case CostL:
+		return CostL
+	default:
+		return CostS
+	}
+}
+
+// CostCounts tracks run counts across S/M/L tiers.
+type CostCounts struct {
+	S int
+	M int
+	L int
+}
+
+func (c CostCounts) Total() int {
+	return c.S + c.M + c.L
+}
+
+func (c CostCounts) String() string {
+	var parts []string
+	if c.S > 0 {
+		parts = append(parts, fmt.Sprintf("%dS", c.S))
+	}
+	if c.M > 0 {
+		parts = append(parts, fmt.Sprintf("%dM", c.M))
+	}
+	if c.L > 0 {
+		parts = append(parts, fmt.Sprintf("%dL", c.L))
+	}
+	if len(parts) == 0 {
+		return "0投入"
+	}
+	return strings.Join(parts, "+")
+}
+
+// SubtreeCostCounts aggregates S/M/L run counts for itemID and all descendants.
+func (nb *Notebook) SubtreeCostCounts(itemID string) CostCounts {
+	it := nb.FindItem(itemID)
+	if it == nil {
+		return CostCounts{}
+	}
+	var c CostCounts
+	for _, r := range it.Runs {
+		switch r.EffectiveCost() {
+		case CostM:
+			c.M++
+		case CostL:
+			c.L++
+		default:
+			c.S++
+		}
+	}
+	for _, ch := range nb.ChildrenOf(it.ID) {
+		sub := nb.SubtreeCostCounts(ch.ID)
+		c.S += sub.S
+		c.M += sub.M
+		c.L += sub.L
+	}
+	return c
+}
+
+// ItemCostCounts aggregates S/M/L run counts for itemID alone.
+func (nb *Notebook) ItemCostCounts(itemID string) CostCounts {
+	it := nb.FindItem(itemID)
+	if it == nil {
+		return CostCounts{}
+	}
+	var c CostCounts
+	for _, r := range it.Runs {
+		switch r.EffectiveCost() {
+		case CostM:
+			c.M++
+		case CostL:
+			c.L++
+		default:
+			c.S++
+		}
+	}
+	return c
+}
+
+// BreakthroughRoutes returns live routes that have already achieved positive end-to-end support.
+func (nb *Notebook) BreakthroughRoutes() []*Item {
+	var out []*Item
+	for _, r := range nb.Routes() {
+		if r.Status == StatusAbandoned || r.ReviewRequired {
+			continue
+		}
+		if r.Status == StatusResolved {
+			out = append(out, r)
+			continue
+		}
+		for _, run := range r.Runs {
+			if run.Effect == EffectSupport {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// ResearchPhase objectively infers the current budget allocation phase.
+func (nb *Notebook) ResearchPhase() string {
+	if len(nb.BlockedItems()) > 0 {
+		return PhaseReviewStall
+	}
+	if focus := nb.FindItem(nb.FocusID); focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) {
+		if nb.UnresolvedFlawDepth(focus.ID) >= 2 || focus.StallCount >= 2 {
+			return PhaseReviewStall
+		}
+	}
+	if len(nb.BreakthroughRoutes()) > 0 {
+		return PhaseExploit
+	}
+	return PhaseExplore
+}
+
+// BudgetHints produces 1-3 concrete, objective Meta Method budget allocation hints.
+func (nb *Notebook) BudgetHints() []string {
+	var hints []string
+	phase := nb.ResearchPhase()
+	breakthroughs := nb.BreakthroughRoutes()
+
+	// 1. Phase-level allocation posture.
+	switch phase {
+	case PhaseExplore:
+		hints = append(hints, "0->1 找范式期（尚无路线在端到端见效）：优先把 ~80% 预算用于 S 档廉价杀手测试快速证伪，未过探针前慎投 M/L 重预算。")
+	case PhaseExploit:
+		ids := make([]string, 0, len(breakthroughs))
+		for _, r := range breakthroughs {
+			ids = append(ids, r.ID)
+		}
+		hints = append(hints, fmt.Sprintf("1->10 突破放大期（端到端已有正信号：%s）：集中 70-80%% 预算打穿主路线，仅留小额 S 档防近视探针。", strings.Join(ids, "/")))
+	case PhaseReviewStall:
+		hints = append(hints, "撞墙复审期：冻结当前分支的 M/L 重预算，先用 S 档做决定性检验或给高潜力备选验货，再决定继续还是换路。")
+	}
+
+	// 2. Opportunity-cost contrast: current focus is stalling/deep while an untested ★高潜力 route sits at 0 runs.
+	focus := nb.FindItem(nb.FocusID)
+	focusStruggling := focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) &&
+		(focus.ReviewRequired || focus.StallCount >= 2 || nb.UnresolvedFlawDepth(focus.ID) >= 2)
+	if focusStruggling {
+		for _, it := range nb.Items {
+			if nb.IsEffectivelyAbandoned(it.ID) || it.Status == StatusResolved || it.ID == nb.FocusID {
+				continue
+			}
+			if it.Tag == TagPotential && nb.SubtreeRunCount(it.ID) == 0 {
+				hints = append(hints, fmt.Sprintf("机会成本提示：%s 已投入 %s 且收益递减，旁边高潜力 %s「%s」尚为 0 投入——建议先拨 1 次 S 档预算给 %s 验货。",
+					focus.ID, nb.ItemCostCounts(focus.ID).String(), it.ID, it.Title, it.ID))
+				break
+			}
+		}
+	}
+
+	// 3. Warn against heavy L-tier spending on prototype routes lacking an end-to-end link to Goal.
+	for _, r := range nb.Routes() {
+		if r.Status == StatusAbandoned || r.Status == StatusResolved {
+			continue
+		}
+		if r.EndToEnd == "" {
+			costs := nb.SubtreeCostCounts(r.ID)
+			if costs.L > 0 {
+				hints = append(hints, fmt.Sprintf("越级投入警示：%s 仍为「雏形·未接端到端」，但已消耗 %d 次 L 档重预算；请先补齐接回总目标路径再投重算力。", r.ID, costs.L))
+			} else if r.Tag == TagPotential || r.Status == StatusActive {
+				hints = append(hints, fmt.Sprintf("雏形约束：%s 尚未明确端到端接回方式，现阶段只批 S 档原理探针，勿直接砸 L 档重预算。", r.ID))
+			}
+			break
+		}
+	}
+
+	return hints
+}
+
 type LogOptions struct {
 	ItemID  string
 	Summary string
 	Effect  string
+	Cost    string // "S" | "M" | "L" (defaults to "S")
 	Resolve bool
 }
 
@@ -405,6 +599,7 @@ type LogResult struct {
 	Item            *Item
 	Run             Run
 	TriggeredReview bool
+	BudgetWarning   string
 }
 
 func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
@@ -431,8 +626,22 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	cost, err := NormalizeCost(opts.Cost)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Resolve && effect != EffectSupport {
 		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
+	}
+
+	var budgetWarning string
+	if cost == CostL {
+		root := nb.RootRouteOf(it.ID)
+		if root != nil && root.EndToEnd == "" {
+			budgetWarning = fmt.Sprintf("越级预算提醒：%s 所属路线 %s 仍为「雏形·未接端到端」，建议先过 S/M 档并明确端到端路径后再投 L 档重预算", it.ID, root.ID)
+		} else if root != nil && nb.SubtreeCostCounts(root.ID).Total() == 0 {
+			budgetWarning = fmt.Sprintf("越级预算提醒：路线 %s 尚未跑过任何 S/M 档廉价探针就直接投入 L 档重预算", root.ID)
+		}
 	}
 
 	now := time.Now().UTC()
@@ -441,6 +650,7 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		Seq:       nb.TotalRuns,
 		Summary:   summary,
 		Effect:    effect,
+		Cost:      cost,
 		Resolved:  opts.Resolve,
 		CreatedAt: now,
 	}
@@ -495,6 +705,7 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		Item:            it,
 		Run:             run,
 		TriggeredReview: triggered,
+		BudgetWarning:   budgetWarning,
 	}, nil
 }
 

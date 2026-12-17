@@ -40,6 +40,19 @@ const (
 	EffectInconclusive = "inconclusive"
 )
 
+// Run cost tiers.
+const (
+	CostS = "S" // Fast / cheap probe or falsification test (default)
+	CostM = "M" // Medium controlled dev verification
+	CostL = "L" // Heavy / long-running / formal frozen evaluation
+)
+
+// Research phases inferred objectively from notebook state.
+const (
+	PhaseExplore      = "0->1 找范式期"
+	PhaseExploit      = "1->10 突破放大期"
+	PhaseReviewStall  = "撞墙复审期"
+)
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -96,6 +109,7 @@ type Run struct {
 	Seq       int       `json:"seq"`
 	Summary   string    `json:"summary"`
 	Effect    string    `json:"effect"`
+	Cost      string    `json:"cost,omitempty"` // "S" | "M" | "L" (empty treated as "S")
 	Resolved  bool      `json:"resolved,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }

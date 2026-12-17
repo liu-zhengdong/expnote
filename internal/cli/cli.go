@@ -312,19 +312,20 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("log", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
+	cost := fs.String("cost", store.CostS, "实验成本档位: S(快探针) | M(中等验证) | L(重算力/正式卷)")
 	resolve := fs.Bool("resolve", false, "标记该矛盾已解决或该路线已跑通目标（仅配合 support）")
 	quiet := fs.Bool("quiet", false, "不自动附带打印全局总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"effect": true},
+		map[string]bool{"effect": true, "cost": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	pos := fs.Args()
 	if len(pos) < 2 || strings.TrimSpace(*effect) == "" {
-		fmt.Fprintln(stderr, "用法: expnote log <R#|F#> \"做了什么与结果\" --effect support|refute|inconclusive [--resolve]")
+		fmt.Fprintln(stderr, "用法: expnote log <R#|F#> \"做了什么与结果\" --effect support|refute|inconclusive [--cost S|M|L] [--resolve]")
 		return ExitError
 	}
 	itemID := pos[0]
@@ -340,6 +341,7 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 		ItemID:  itemID,
 		Summary: summary,
 		Effect:  *effect,
+		Cost:    *cost,
 		Resolve: *resolve,
 	})
 	if err != nil {
@@ -354,7 +356,10 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	if res.Run.Resolved {
 		resolvedText = " (已标为 resolved)"
 	}
-	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, resolvedText, res.Run.Summary)
+	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s | %s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, res.Run.EffectiveCost(), resolvedText, res.Run.Summary)
+	if res.BudgetWarning != "" {
+		fmt.Fprintf(stdout, "⚠ %s\n", res.BudgetWarning)
+	}
 	if res.TriggeredReview {
 		fmt.Fprintf(stdout, "⚠ %s 已触发审查红灯：%s\n", res.Item.ID, res.Item.ReviewReason)
 	}
@@ -524,8 +529,8 @@ func printHelp(w io.Writer) {
   expnote flaw "核心矛盾或攻关问题" --under <R#|F#>
           [--tag potential|interesting --why "..."] [--no-focus]
                                             在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)
-  expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览）
-          --effect support|refute|inconclusive [--resolve] [--quiet]
+  expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览与预算提示）
+          --effect support|refute|inconclusive [--cost S|M|L] [--resolve] [--quiet]
   expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
                                             更新高潜力/有趣标记
   expnote decide <R#|F#> <continue|switch|backtrack|abandon>

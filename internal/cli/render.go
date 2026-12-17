@@ -21,8 +21,8 @@ func RenderOverview(w io.Writer, nb *store.Notebook) {
 // RenderOverviewWithOptions writes the overview with explicit display options.
 func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptions) {
 	fmt.Fprintf(w, "[GOAL] %s\n", nb.Goal)
-	fmt.Fprintf(w, "  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d\n",
-		nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall)
+	fmt.Fprintf(w, "  phase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d\n",
+		nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall)
 
 	// 1. You Are Here
 	if focus := nb.FindItem(nb.FocusID); focus != nil {
@@ -58,9 +58,9 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		fmt.Fprintf(w, "\n[EXCLUDED ROUTES & LESSONS]\n")
 		for _, r := range excluded {
 			desc := nb.SubtreeDescendantCount(r.ID)
-			subRuns := nb.SubtreeRunCount(r.ID)
+			subCosts := nb.SubtreeCostCounts(r.ID)
 			var meta []string
-			meta = append(meta, fmt.Sprintf("%d runs", subRuns))
+			meta = append(meta, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
 			collapsed := !opts.ExpandClosed && desc > 0
 			if collapsed {
 				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
@@ -112,13 +112,13 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		fmt.Fprintf(w, "\n[HIGHLIGHTS]\n")
 		for _, it := range potentials {
 			idle := nb.TotalRuns - it.LastTouchedRun
-			fmt.Fprintf(w, "  ★ 高潜力  %s %s  (runs:%d | 搁置:%d轮)  理由: %s\n",
-				it.ID, it.Title, nb.SubtreeRunCount(it.ID), idle, it.TagWhy)
+			fmt.Fprintf(w, "  ★ 高潜力  %s %s  (%s | 搁置:%d轮)  理由: %s\n",
+				it.ID, it.Title, nb.SubtreeCostCounts(it.ID).String(), idle, it.TagWhy)
 		}
 		for _, it := range interestings {
 			idle := nb.TotalRuns - it.LastTouchedRun
-			fmt.Fprintf(w, "  ✦ 有趣    %s %s  (runs:%d | 搁置:%d轮)  理由: %s\n",
-				it.ID, it.Title, nb.SubtreeRunCount(it.ID), idle, it.TagWhy)
+			fmt.Fprintf(w, "  ✦ 有趣    %s %s  (%s | 搁置:%d轮)  理由: %s\n",
+				it.ID, it.Title, nb.SubtreeCostCounts(it.ID).String(), idle, it.TagWhy)
 		}
 	}
 
@@ -128,6 +128,15 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		fmt.Fprintf(w, "\n[ALERTS]\n")
 		for _, a := range alerts {
 			fmt.Fprintf(w, "  ! [%s] %s\n", a.Code, a.Message)
+		}
+	}
+
+	// 6. Meta Method Budget Hints
+	hints := nb.BudgetHints()
+	if len(hints) > 0 {
+		fmt.Fprintf(w, "\n[BUDGET HINT]\n")
+		for _, h := range hints {
+			fmt.Fprintf(w, "  -> %s\n", h)
 		}
 	}
 }
@@ -144,11 +153,11 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	if r.EndToEnd == "" && (r.Status == store.StatusActive || r.Status == store.StatusCandidate) {
 		meta = append(meta, "雏形·未接端到端")
 	}
-	subRuns := nb.SubtreeRunCount(r.ID)
-	if subRuns != len(r.Runs) {
-		meta = append(meta, fmt.Sprintf("%d runs(含攻关%d)", len(r.Runs), subRuns))
+	subCosts := nb.SubtreeCostCounts(r.ID)
+	if subCosts.Total() != len(r.Runs) {
+		meta = append(meta, fmt.Sprintf("%d runs(总计%s)", len(r.Runs), subCosts.String()))
 	} else {
-		meta = append(meta, fmt.Sprintf("%d runs", len(r.Runs)))
+		meta = append(meta, subCosts.String())
 	}
 	if d := nb.SubtreeMaxUnresolvedDepth(r.ID); d > 0 {
 		meta = append(meta, fmt.Sprintf("矛盾深度%d", d))
@@ -192,7 +201,7 @@ func renderFlawTree(w io.Writer, nb *store.Notebook, it *store.Item, prefix stri
 
 	var meta []string
 	meta = append(meta, statusLabel(it))
-	meta = append(meta, fmt.Sprintf("%d runs", len(it.Runs)))
+	meta = append(meta, nb.ItemCostCounts(it.ID).String())
 	if it.Status == store.StatusActive || it.Status == store.StatusPaused {
 		meta = append(meta, fmt.Sprintf("深度%d", nb.UnresolvedFlawDepth(it.ID)))
 	}
@@ -309,7 +318,7 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 		if r.Resolved {
 			v = " +resolved"
 		}
-		fmt.Fprintf(w, "  #%d [%s%s] %s\n", r.Seq, r.Effect, v, r.Summary)
+		fmt.Fprintf(w, "  #%d [%s | %s%s] %s\n", r.Seq, r.Effect, r.EffectiveCost(), v, r.Summary)
 	}
 
 	var decs []*store.Decision

@@ -115,4 +115,21 @@ func TestCLIEndToEndRouteFlawLessonWorkflow(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("expected --check ExitOK after abandoning blocked R1, got %d (out=%s err=%s)", code, out, errOut)
 	}
+	if !strings.Contains(out, "[BUDGET HINT]") || !strings.Contains(out, "phase=") {
+		t.Fatalf("expected phase and [BUDGET HINT] in overview:\n%s", out)
+	}
+}
+
+func TestCLILogCostAndPrototypeWarning(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+	runCLI(t, file, "init", "预算分层测试")
+	runCLI(t, file, "route", "雏形路线")
+
+	code, out, errOut := runCLI(t, file, "log", "R1", "直接跑大实验", "--effect", "inconclusive", "--cost", "L")
+	if code != ExitOK {
+		t.Fatalf("log --cost L failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "越级预算提醒") || !strings.Contains(out, "1L") {
+		t.Fatalf("expected L-tier warning and 1L cost summary:\n%s", out)
+	}
 }

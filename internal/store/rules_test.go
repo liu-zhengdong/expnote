@@ -255,3 +255,78 @@ func TestResolvePathWalksUpward(t *testing.T) {
 		t.Fatalf("expected %s, got %s", wantReal, gotReal)
 	}
 }
+
+func TestBudgetPhaseCostAggregationAndHints(t *testing.T) {
+	nb := mustNotebook(t)
+	if p := nb.ResearchPhase(); p != PhaseExplore {
+		t.Fatalf("expected initial phase %q, got %q", PhaseExplore, p)
+	}
+
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "端到端路线1", EndToEnd: "测陌生任务交互步数"})
+	r2, _ := nb.AddRoute(AddRouteOptions{
+		Title:     "高潜力雏形路线2",
+		Tag:       "potential",
+		TagWhy:    "理论切口精准",
+		Candidate: true,
+	})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "局部矛盾", UnderID: r1.ID})
+
+	// 2 consecutive stalls on F1 -> enters PhaseReviewStall and emits opportunity-cost hint for R2.
+	_, _ = nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "探针1", Effect: EffectInconclusive, Cost: "S"})
+	_, _ = nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "开发验证2", Effect: EffectRefute, Cost: "M"})
+	if p := nb.ResearchPhase(); p != PhaseReviewStall {
+		t.Fatalf("expected phase %q after 2 stalls, got %q", PhaseReviewStall, p)
+	}
+	if got := nb.SubtreeCostCounts(r1.ID).String(); got != "1S+1M" {
+		t.Fatalf("expected R1 subtree cost 1S+1M, got %q", got)
+	}
+	hints := nb.BudgetHints()
+	var sawOpportunity, sawProto bool
+	for _, h := range hints {
+		if containsAll(h, "机会成本提示", r2.ID, "S 档") {
+			sawOpportunity = true
+		}
+		if containsAll(h, "雏形约束", r2.ID) {
+			sawProto = true
+		}
+	}
+	if !sawOpportunity || !sawProto {
+		t.Fatalf("expected opportunity-cost and prototype hints, got: %v", hints)
+	}
+
+	// Logging L-tier on a prototype route emits BudgetWarning without dropping the record.
+	res, err := nb.LogRun(LogOptions{ItemID: r2.ID, Summary: "强行跑重算力", Effect: EffectInconclusive, Cost: "L"})
+	if err != nil {
+		t.Fatalf("log L on prototype failed: %v", err)
+	}
+	if res.BudgetWarning == "" {
+		t.Fatalf("expected BudgetWarning when logging L on prototype route")
+	}
+
+	// Positive end-to-end support on R1 transitions to PhaseExploit once focus is on R1.
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "端到端曲线首现显著下降", Effect: EffectSupport, Cost: "M"}); err != nil {
+		t.Fatalf("log breakthrough on R1 failed: %v", err)
+	}
+	if p := nb.ResearchPhase(); p != PhaseExploit {
+		t.Fatalf("expected phase %q after end-to-end breakthrough, got %q", PhaseExploit, p)
+	}
+	if got := nb.SubtreeCostCounts(r1.ID).String(); got != "1S+2M" {
+		t.Fatalf("expected R1 subtree cost 1S+2M, got %q", got)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

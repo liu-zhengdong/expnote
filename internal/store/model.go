@@ -9,6 +9,8 @@ const (
 	DefaultMaxStall       = 3
 	DefaultStalePotential = 5
 	MaxContinueBudget     = 5
+	DefaultReviveBudget   = 1
+	MaxReviveBudget       = 2
 )
 
 // Item kinds.
@@ -53,12 +55,20 @@ const (
 	PhaseExploit      = "1->10 突破放大期"
 	PhaseReviewStall  = "撞墙复审期"
 )
+// Spark statuses (cross-route insight links).
+const (
+	SparkOpen      = "open"      // Unverified cross-route insight
+	SparkVerified  = "verified"  // Confirmed to break the target's prior deadlock
+	SparkDisproved = "disproved" // Tested and disproved; dimmed and blocked from re-revive
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
 	DecisionSwitch    = "switch"
 	DecisionBacktrack = "backtrack"
 	DecisionAbandon   = "abandon"
+	DecisionRevive    = "revive"
 )
 
 type Config struct {
@@ -101,8 +111,20 @@ type Item struct {
 	ReviewReason   string    `json:"review_reason,omitempty"`
 	ApprovedBudget int       `json:"approved_budget,omitempty"`
 	StopIf         string    `json:"stop_if,omitempty"`
+	Sparks         []Spark   `json:"sparks,omitempty"`
+	RevivedFrom    string    `json:"revived_from,omitempty"`
+	Probation      bool      `json:"probation,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type Spark struct {
+	FromID    string    `json:"from_id"`
+	Note      string    `json:"note"`
+	Status    string    `json:"status"` // "open" | "verified" | "disproved"
+	Outcome   string    `json:"outcome,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Run struct {

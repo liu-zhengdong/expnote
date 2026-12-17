@@ -330,3 +330,90 @@ func containsAll(s string, subs ...string) bool {
 	}
 	return true
 }
+
+func TestSparkProbationReviveFalseAndTrueFlows(t *testing.T) {
+	nb := mustNotebook(t)
+
+	// R1 abandoned with a clear lesson.
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "旧路线R1", EndToEnd: "端到端曲线"})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "空间折叠", UnderID: r1.ID})
+	_, _ = nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionAbandon, Lesson: "池化丢失空间区分"})
+
+	// R2 and its sub-flaws F2, F3 represent a newer route generating insights.
+	r2, _ := nb.AddRoute(AddRouteOptions{Title: "新路线R2", Solves: "绕开池化", EndToEnd: "端到端曲线"})
+	f2, _ := nb.AddFlaw(AddFlawOptions{Title: "无池化局部注意力", UnderID: r2.ID})
+	f3, _ := nb.AddFlaw(AddFlawOptions{Title: "显式坐标编码", UnderID: r2.ID})
+
+	// Reject self-spark or descendant-spark (cannot revive R1 using R1's own old child F1).
+	if _, _, err := nb.AddSpark(r1.ID, f1.ID, "自举"); err == nil {
+		t.Fatalf("expected error sparking R1 from its own descendant F1")
+	}
+
+	// Attach spark F2 -> R1 without changing focus away from F3.
+	nb.FocusID = f3.ID
+	if _, sp, err := nb.AddSpark(r1.ID, f2.ID, "F2 可能消除 R1 空间折叠"); err != nil || sp.Status != SparkOpen {
+		t.Fatalf("AddSpark failed: err=%v sp=%+v", err, sp)
+	}
+	if nb.FocusID != f3.ID {
+		t.Fatalf("AddSpark must not steal focus, got %s", nb.FocusID)
+	}
+
+	// Revive R1 using F2 -> enters 1-run probation; adding new flaw during probation is blocked.
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionRevive, FromID: f2.ID, Reason: "验证 F2 能否破 R1 死因"}); err != nil {
+		t.Fatalf("revive R1 failed: %v", err)
+	}
+	if !r1.Probation || r1.ApprovedBudget != 1 || r1.RevivedFrom != f2.ID || nb.FocusID != r1.ID {
+		t.Fatalf("unexpected probation state: prob=%v budget=%d from=%s focus=%s", r1.Probation, r1.ApprovedBudget, r1.RevivedFrom, nb.FocusID)
+	}
+
+	var gateErr *GateError
+	if _, err := nb.AddFlaw(AddFlawOptions{Title: "顺手打个新补丁", UnderID: r1.ID}); !errors.As(err, &gateErr) || gateErr.Code != "PROBATION_NO_FLAW" {
+		t.Fatalf("expected PROBATION_NO_FLAW gate error, got: %v", err)
+	}
+
+	// False spark: 1 probation run fails (refute) -> immediately triggers review gate.
+	res, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "多图上依然折叠", Effect: EffectRefute, Cost: "S"})
+	if err != nil || !res.TriggeredReview || !r1.ReviewRequired {
+		t.Fatalf("expected probation failure to immediately trigger review, err=%v triggered=%v", err, res.TriggeredReview)
+	}
+
+	// Re-abandon R1 -> spark F2 -> R1 automatically flips to SparkDisproved.
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionAbandon, Lesson: "F2 未能解决多图空间折叠"}); err != nil {
+		t.Fatalf("re-abandon R1 failed: %v", err)
+	}
+	if r1.Sparks[0].Status != SparkDisproved || r1.Sparks[0].Outcome != "F2 未能解决多图空间折叠" {
+		t.Fatalf("expected spark marked disproved with outcome, got: %+v", r1.Sparks[0])
+	}
+
+	// Re-sparking or re-reviving R1 from the same disproved source F2 must be blocked!
+	if _, _, err := nb.AddSpark(r1.ID, f2.ID, "再试一次"); !errors.As(err, &gateErr) || gateErr.Code != "SPARK_DISPROVED" {
+		t.Fatalf("expected SPARK_DISPROVED on duplicate AddSpark, got: %v", err)
+	}
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionRevive, FromID: f2.ID, Reason: "再活一次"}); !errors.As(err, &gateErr) || gateErr.Code != "SPARK_DISPROVED" {
+		t.Fatalf("expected SPARK_DISPROVED on same-source revive, got: %v", err)
+	}
+
+	// True spark: reviving from a genuinely different source F3 succeeds, and support run graduates probation!
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionRevive, FromID: f3.ID, Reason: "改用显式坐标编码"}); err != nil {
+		t.Fatalf("revive R1 from new source F3 failed: %v", err)
+	}
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "多图空间折叠彻底消除", Effect: EffectSupport, Cost: "S"}); err != nil {
+		t.Fatalf("probation support run failed: %v", err)
+	}
+	if r1.Probation || r1.ReviewRequired {
+		t.Fatalf("expected R1 to graduate from probation after support run")
+	}
+	var f3SparkVerified bool
+	for _, sp := range r1.Sparks {
+		if sp.FromID == f3.ID && sp.Status == SparkVerified {
+			f3SparkVerified = true
+		}
+	}
+	if !f3SparkVerified {
+		t.Fatalf("expected F3 spark marked verified, sparks=%+v", r1.Sparks)
+	}
+	// After graduation, adding a new flaw under R1 is allowed again.
+	if _, err := nb.AddFlaw(AddFlawOptions{Title: "后续收敛速度优化", UnderID: r1.ID}); err != nil {
+		t.Fatalf("expected AddFlaw allowed after graduating probation, got: %v", err)
+	}
+}

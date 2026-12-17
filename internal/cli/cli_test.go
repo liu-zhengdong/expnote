@@ -133,3 +133,57 @@ func TestCLILogCostAndPrototypeWarning(t *testing.T) {
 		t.Fatalf("expected L-tier warning and 1L cost summary:\n%s", out)
 	}
 }
+
+func TestCLISparkAndFalseSparkDefenseEndToEnd(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+	runCLI(t, file, "init", "验证跨路火花与假火花防线")
+	runCLI(t, file, "route", "旧路线R1", "--e2e", "端到端考题")
+	runCLI(t, file, "decide", "R1", "abandon", "--lesson", "空间池化折叠")
+	runCLI(t, file, "route", "新路线R2", "--solves", "绕开池化", "--e2e", "端到端考题")
+	runCLI(t, file, "flaw", "局部注意力机制", "--under", "R2")
+
+	// 1. Attach spark via `log --sparks R1`
+	code, out, errOut := runCLI(t, file, "log", "F1", "局部注意力保住了相对坐标", "--effect", "support", "--sparks", "R1")
+	if code != ExitOK {
+		t.Fatalf("log --sparks failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "💡 跨路火花 (来自 F1)") || !strings.Contains(out, "跨路火花待验") {
+		t.Fatalf("expected open spark and budget hint in overview:\n%s", out)
+	}
+
+	// 2. Revive R1 into probation -> flaw under R1 must be blocked with ExitGate (2)
+	code, out, errOut = runCLI(t, file, "decide", "R1", "revive", "--from", "F1", "--reason", "测 F1 能否破 R1 空间折叠")
+	if code != ExitOK {
+		t.Fatalf("revive R1 failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "试用期(剩1轮)") || !strings.Contains(out, "凭 F1 复活") {
+		t.Fatalf("expected probation badge and revive provenance:\n%s", out)
+	}
+	code, _, errOut = runCLI(t, file, "flaw", "先加个正则补丁", "--under", "R1")
+	if code != ExitGate || !strings.Contains(errOut, "复活试用期") {
+		t.Fatalf("expected ExitGate on flaw during probation, got %d (%s)", code, errOut)
+	}
+
+	// 3. Probation run fails (refute) -> ExitGate(2), then abandon dims the spark and blocks re-revive
+	code, _, _ = runCLI(t, file, "log", "R1", "换上 F1 后仍折叠", "--effect", "refute", "--cost", "S")
+	if code != ExitGate {
+		t.Fatalf("expected ExitGate(2) when probation run fails, got %d", code)
+	}
+	code, out, errOut = runCLI(t, file, "decide", "R1", "abandon", "--lesson", "F1 未解决多图折叠")
+	if code != ExitOK {
+		t.Fatalf("re-abandon R1 failed (%d): %s", code, errOut)
+	}
+	if strings.Contains(out, "💡 跨路火花 (来自 F1)") {
+		t.Fatalf("expected disproved spark dimmed in overview:\n%s", out)
+	}
+	// Show R1 preserves disproved scar.
+	code, showOut, _ := runCLI(t, file, "show", "R1")
+	if code != ExitOK || !strings.Contains(showOut, "[已证伪] 来自 F1") {
+		t.Fatalf("expected disproved spark scar in show R1:\n%s", showOut)
+	}
+	// Re-reviving R1 from F1 is blocked with ExitGate(2).
+	code, _, errOut = runCLI(t, file, "decide", "R1", "revive", "--from", "F1", "--reason", "再试一次")
+	if code != ExitGate || !strings.Contains(errOut, "禁止用同一来源二次复活") {
+		t.Fatalf("expected ExitGate(2) blocking same-source re-revive, got %d (%s)", code, errOut)
+	}
+}

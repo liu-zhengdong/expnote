@@ -39,7 +39,11 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		fmt.Fprintf(w, "\n[YOU ARE HERE]\n")
 		fmt.Fprintf(w, "  %s  [%s]\n", strings.Join(parts, " -> "), depthMark)
 		if focus.StopIf != "" && focus.ApprovedBudget > 0 {
-			fmt.Fprintf(w, "  续期剩余: %d 轮 | 止损条件: %s\n", focus.ApprovedBudget, focus.StopIf)
+			if focus.Probation {
+				fmt.Fprintf(w, "  复活试用剩余: %d 轮 (来源 %s) | 止损条件: %s\n", focus.ApprovedBudget, focus.RevivedFrom, focus.StopIf)
+			} else {
+				fmt.Fprintf(w, "  续期剩余: %d 轮 | 止损条件: %s\n", focus.ApprovedBudget, focus.StopIf)
+			}
 		}
 	}
 
@@ -68,6 +72,11 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 			fmt.Fprintf(w, "  ✗ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
 			if r.Lesson != "" {
 				fmt.Fprintf(w, "      死因: %s\n", r.Lesson)
+			}
+			for _, sp := range r.Sparks {
+				if sp.Status == store.SparkOpen {
+					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sp.FromID, sp.Note)
+				}
 			}
 			if !collapsed {
 				children := nb.ChildrenOf(r.ID)
@@ -169,11 +178,23 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	fmt.Fprintf(w, "  %s %s%s  [%s]%s\n",
 		r.ID, r.Title, tagMark, strings.Join(meta, " | "), focusMark)
 
+	if r.RevivedFrom != "" {
+		if r.Lesson != "" {
+			fmt.Fprintf(w, "     ↳ 凭 %s 复活 (原死因: %s)\n", r.RevivedFrom, r.Lesson)
+		} else {
+			fmt.Fprintf(w, "     ↳ 凭 %s 复活\n", r.RevivedFrom)
+		}
+	}
 	if r.Solves != "" {
 		fmt.Fprintf(w, "     ↳ 绕开: %s\n", r.Solves)
 	}
 	if r.EndToEnd != "" {
 		fmt.Fprintf(w, "     ↳ 接回目标: %s\n", r.EndToEnd)
+	}
+	for _, sp := range r.Sparks {
+		if sp.Status == store.SparkOpen && sp.FromID != r.RevivedFrom {
+			fmt.Fprintf(w, "     💡 跨路火花 (来自 %s): %s\n", sp.FromID, sp.Note)
+		}
 	}
 
 	children := nb.ChildrenOf(r.ID)
@@ -242,6 +263,9 @@ func statusLabel(it *store.Item) string {
 	if it.ReviewRequired && it.Status != store.StatusAbandoned {
 		return "需表态!"
 	}
+	if it.Probation && it.Status == store.StatusActive {
+		return fmt.Sprintf("试用期(剩%d轮)", it.ApprovedBudget)
+	}
 	switch it.Status {
 	case store.StatusActive:
 		if it.Kind == store.KindFlaw {
@@ -288,6 +312,13 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 	if it.Lesson != "" {
 		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
 	}
+	if it.RevivedFrom != "" {
+		probText := ""
+		if it.Probation {
+			probText = fmt.Sprintf("（试用期剩余 %d 轮）", it.ApprovedBudget)
+		}
+		fmt.Fprintf(w, "  复活来源: %s%s\n", it.RevivedFrom, probText)
+	}
 	if it.Tag != "" {
 		fmt.Fprintf(w, "  标签: %s (%s)\n", it.Tag, it.TagWhy)
 	}
@@ -319,6 +350,24 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 			v = " +resolved"
 		}
 		fmt.Fprintf(w, "  #%d [%s | %s%s] %s\n", r.Seq, r.Effect, r.EffectiveCost(), v, r.Summary)
+	}
+
+	if len(it.Sparks) > 0 {
+		fmt.Fprintf(w, "\n[SPARKS (%d)]\n", len(it.Sparks))
+		for _, sp := range it.Sparks {
+			label := "待验"
+			switch sp.Status {
+			case store.SparkVerified:
+				label = "已证实"
+			case store.SparkDisproved:
+				label = "已证伪"
+			}
+			line := fmt.Sprintf("  [%s] 来自 %s: %s", label, sp.FromID, sp.Note)
+			if sp.Outcome != "" {
+				line += fmt.Sprintf(" | 结果: %s", sp.Outcome)
+			}
+			fmt.Fprintln(w, line)
+		}
 	}
 
 	var decs []*store.Decision

@@ -348,6 +348,18 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 	if nb.IsEffectivelyAbandoned(parent.ID) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除/放弃，不能继续在其下派生子矛盾", parent.ID)
 	}
+	if root := nb.RootRouteOf(parent.ID); (root != nil && root.Probation) || parent.Probation {
+		probID := parent.ID
+		if root != nil && root.Probation {
+			probID = root.ID
+		}
+		return nil, &GateError{
+			Code:    "PROBATION_NO_FLAW",
+			ItemID:  probID,
+			Message: fmt.Sprintf("门禁拦截：%s 当前处于复活试用期（凭 %s 复活），禁止在验证解药真假前向下派生新补丁", probID, nb.FindItem(probID).RevivedFrom),
+			Hint:    fmt.Sprintf("请先直接对 %s 跑 1 轮 S 档验证：expnote log %s \"验证是否打破原死因\" --effect support|refute --cost S", probID, probID),
+		}
+	}
 	if parent.ReviewRequired {
 		return nil, &GateError{
 			Code:    "REVIEW_REQUIRED",
@@ -531,11 +543,122 @@ func (nb *Notebook) ResearchPhase() string {
 	return PhaseExplore
 }
 
+// AddSpark attaches a cross-route insight from sourceID to targetID (e.g., an abandoned route).
+func (nb *Notebook) AddSpark(targetID, fromID, note string) (*Item, *Spark, error) {
+	target := nb.FindItem(targetID)
+	if target == nil {
+		return nil, nil, fmt.Errorf("未找到目标路线或矛盾 %q", targetID)
+	}
+	from := nb.FindItem(fromID)
+	if from == nil {
+		return nil, nil, fmt.Errorf("未找到火花来源节点 %q", fromID)
+	}
+	if target.ID == from.ID {
+		return nil, nil, fmt.Errorf("跨路火花的来源与目标不能是同一个节点")
+	}
+	if nb.IsAncestor(target.ID, from.ID) {
+		return nil, nil, fmt.Errorf("%s 是 %s 自身的下属子节点，不能作为跨路线火花来源", from.ID, target.ID)
+	}
+	trimmed := strings.TrimSpace(note)
+	if trimmed == "" {
+		return nil, nil, fmt.Errorf("请用一句话说明 %s 为什么可能解决 %s 的矛盾", from.ID, target.ID)
+	}
+
+	now := time.Now().UTC()
+	for i := range target.Sparks {
+		if target.Sparks[i].FromID == from.ID {
+			if target.Sparks[i].Status == SparkDisproved {
+				return nil, nil, &GateError{
+					Code:    "SPARK_DISPROVED",
+					ItemID:  target.ID,
+					Message: fmt.Sprintf("门禁拦截：来自 %s 的火花此前已被证伪（%s），禁止重复挂同一来源的假火花", from.ID, target.Sparks[i].Outcome),
+					Hint:    "请提供来自不同实验/机制的新证据来源",
+				}
+			}
+			if target.Sparks[i].Status == SparkOpen {
+				target.Sparks[i].Note = trimmed
+				target.Sparks[i].UpdatedAt = now
+				target.UpdatedAt = now
+				return target, &target.Sparks[i], nil
+			}
+		}
+	}
+
+	sp := Spark{
+		FromID:    from.ID,
+		Note:      trimmed,
+		Status:    SparkOpen,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	target.Sparks = append(target.Sparks, sp)
+	target.UpdatedAt = now
+	return target, &target.Sparks[len(target.Sparks)-1], nil
+}
+
+// DismissSpark marks an open cross-route spark as disproved so it no longer lights up.
+func (nb *Notebook) DismissSpark(targetID, fromID, outcome string) (*Item, error) {
+	target := nb.FindItem(targetID)
+	if target == nil {
+		return nil, fmt.Errorf("未找到目标路线或矛盾 %q", targetID)
+	}
+	from := nb.FindItem(fromID)
+	if from == nil {
+		return nil, fmt.Errorf("未找到火花来源节点 %q", fromID)
+	}
+	reason := strings.TrimSpace(outcome)
+	if reason == "" {
+		return nil, fmt.Errorf("熄灭/证伪火花必须写明原因")
+	}
+	now := time.Now().UTC()
+	for i := range target.Sparks {
+		if target.Sparks[i].FromID == from.ID && target.Sparks[i].Status == SparkOpen {
+			target.Sparks[i].Status = SparkDisproved
+			target.Sparks[i].Outcome = reason
+			target.Sparks[i].UpdatedAt = now
+			target.UpdatedAt = now
+			return target, nil
+		}
+	}
+	return nil, fmt.Errorf("%s 上未找到来自 %s 的待验火花", target.ID, from.ID)
+}
+
+func (nb *Notebook) hasDisprovedSpark(target *Item, fromID string) (Spark, bool) {
+	for _, sp := range target.Sparks {
+		if sp.FromID == fromID && sp.Status == SparkDisproved {
+			return sp, true
+		}
+	}
+	return Spark{}, false
+}
+
+func (nb *Notebook) markSparkStatus(target *Item, fromID, status, outcome string) {
+	if fromID == "" {
+		return
+	}
+	now := time.Now().UTC()
+	for i := range target.Sparks {
+		if target.Sparks[i].FromID == fromID && target.Sparks[i].Status == SparkOpen {
+			target.Sparks[i].Status = status
+			target.Sparks[i].Outcome = strings.TrimSpace(outcome)
+			target.Sparks[i].UpdatedAt = now
+			return
+		}
+	}
+}
+
 // BudgetHints produces 1-3 concrete, objective Meta Method budget allocation hints.
 func (nb *Notebook) BudgetHints() []string {
 	var hints []string
 	phase := nb.ResearchPhase()
 	breakthroughs := nb.BreakthroughRoutes()
+
+	// 0. If currently in revive probation, prioritize verifying the spark cleanly.
+	focus := nb.FindItem(nb.FocusID)
+	if focus != nil && focus.Probation && !nb.IsEffectivelyAbandoned(focus.ID) {
+		hints = append(hints, fmt.Sprintf("复活试用期：%s 凭 %s 复活（剩 %d 轮），请直接用 S 档验证是否打破原死因，试用期内禁止下钻打补丁。",
+			focus.ID, focus.RevivedFrom, focus.ApprovedBudget))
+	}
 
 	// 1. Phase-level allocation posture.
 	switch phase {
@@ -552,7 +675,6 @@ func (nb *Notebook) BudgetHints() []string {
 	}
 
 	// 2. Opportunity-cost contrast: current focus is stalling/deep while an untested ★高潜力 route sits at 0 runs.
-	focus := nb.FindItem(nb.FocusID)
 	focusStruggling := focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) &&
 		(focus.ReviewRequired || focus.StallCount >= 2 || nb.UnresolvedFlawDepth(focus.ID) >= 2)
 	if focusStruggling {
@@ -568,7 +690,22 @@ func (nb *Notebook) BudgetHints() []string {
 		}
 	}
 
-	// 3. Warn against heavy L-tier spending on prototype routes lacking an end-to-end link to Goal.
+	// 3. Surface open cross-route sparks on abandoned routes for cheap 1-run S-tier probation verification.
+	for _, r := range nb.Routes() {
+		if r.Status != StatusAbandoned {
+			continue
+		}
+		for _, sp := range r.Sparks {
+			if sp.Status == SparkOpen {
+				hints = append(hints, fmt.Sprintf("跨路火花待验：%s 有来自 %s 的潜在解药，可在合适节点用 1 轮 S 档试用复活验证（expnote decide %s revive --from %s --reason \"...\"）。",
+					r.ID, sp.FromID, r.ID, sp.FromID))
+				goto afterSparkHint
+			}
+		}
+	}
+afterSparkHint:
+
+	// 4. Warn against heavy L-tier spending on prototype routes lacking an end-to-end link to Goal.
 	for _, r := range nb.Routes() {
 		if r.Status == StatusAbandoned || r.Status == StatusResolved {
 			continue
@@ -637,7 +774,9 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	var budgetWarning string
 	if cost == CostL {
 		root := nb.RootRouteOf(it.ID)
-		if root != nil && root.EndToEnd == "" {
+		if it.Probation || (root != nil && root.Probation) {
+			budgetWarning = fmt.Sprintf("越级预算提醒：%s 处于复活试用期，建议先用 S 档验证跨路火花是否打破原死因，勿直接投入 L 档重预算", it.ID)
+		} else if root != nil && root.EndToEnd == "" {
 			budgetWarning = fmt.Sprintf("越级预算提醒：%s 所属路线 %s 仍为「雏形·未接端到端」，建议先过 S/M 档并明确端到端路径后再投 L 档重预算", it.ID, root.ID)
 		} else if root != nil && nb.SubtreeCostCounts(root.ID).Total() == 0 {
 			budgetWarning = fmt.Sprintf("越级预算提醒：路线 %s 尚未跑过任何 S/M 档廉价探针就直接投入 L 档重预算", root.ID)
@@ -671,7 +810,18 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	switch effect {
 	case EffectSupport:
 		it.StallCount = 0
-		if opts.Resolve {
+		if it.Probation {
+			// Cross-route spark confirmed! Graduate from probation.
+			it.Probation = false
+			it.ApprovedBudget = 0
+			it.StopIf = ""
+			it.ReviewRequired = false
+			it.ReviewReason = ""
+			nb.markSparkStatus(it, it.RevivedFrom, SparkVerified, summary)
+			if opts.Resolve {
+				it.Status = StatusResolved
+			}
+		} else if opts.Resolve {
 			it.Status = StatusResolved
 			it.ApprovedBudget = 0
 			it.StopIf = ""
@@ -691,7 +841,11 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 			it.ApprovedBudget--
 			if it.ApprovedBudget == 0 {
 				it.ReviewRequired = true
-				it.ReviewReason = fmt.Sprintf("续期预算已用尽（原定止损条件：%s）", it.StopIf)
+				if it.Probation {
+					it.ReviewReason = fmt.Sprintf("复活试用失败（来源 %s 未打破原死因，请立即 abandon 并熄灭假火花）", it.RevivedFrom)
+				} else {
+					it.ReviewReason = fmt.Sprintf("续期预算已用尽（原定止损条件：%s）", it.StopIf)
+				}
 				triggered = true
 			}
 		} else if it.StallCount >= nb.Config.MaxStall {
@@ -736,6 +890,7 @@ type DecideOptions struct {
 	ItemID   string
 	Action   string
 	TargetID string
+	FromID   string // For revive: source item ID providing the new evidence/spark
 	Budget   int
 	StopIf   string
 	Reason   string
@@ -836,8 +991,13 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		nb.FocusID = target.ID
 
 	case DecisionAbandon:
+		if it.RevivedFrom != "" {
+			// Dim and record the failed spark as disproved so the same source cannot re-revive.
+			nb.markSparkStatus(it, it.RevivedFrom, SparkDisproved, lesson)
+		}
 		it.Status = StatusAbandoned
 		it.Lesson = lesson
+		it.Probation = false
 		it.ReviewRequired = false
 		it.ReviewReason = ""
 		it.ApprovedBudget = 0
@@ -855,8 +1015,76 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 			}
 		}
 
+	case DecisionRevive:
+		if it.Status != StatusAbandoned {
+			return nil, fmt.Errorf("%s 当前状态为 %s，只有已排除/放弃的路线或节点需要 revive", it.ID, it.Status)
+		}
+		if it.ParentID != "" && nb.IsEffectivelyAbandoned(it.ParentID) {
+			return nil, fmt.Errorf("%s 所属上层路线 %s 仍处于已排除状态，请先复活上层路线", it.ID, it.ParentID)
+		}
+		src := nb.FindItem(opts.FromID)
+		if src == nil {
+			return nil, fmt.Errorf("revive 必须通过 --from 指定提供新证据的来源节点 ID（禁止无新证据原地复活）")
+		}
+		if src.ID == it.ID || nb.IsAncestor(it.ID, src.ID) {
+			return nil, fmt.Errorf("不能用 %s 自身或下属节点作为复活证据来源", src.ID)
+		}
+		if disproved, ok := nb.hasDisprovedSpark(it, src.ID); ok {
+			return nil, &GateError{
+				Code:    "SPARK_DISPROVED",
+				ItemID:  it.ID,
+				Message: fmt.Sprintf("门禁拦截：此前已证伪 %s 无法解决 %s（%s），禁止用同一来源二次复活", src.ID, it.ID, disproved.Outcome),
+				Hint:    "必须提供来自不同机制/实验的新证据来源才允许再次复活",
+			}
+		}
+		budget = opts.Budget
+		if budget == 0 {
+			budget = DefaultReviveBudget
+		}
+		if budget < 1 || budget > MaxReviveBudget {
+			return nil, fmt.Errorf("revive 试用预算 --budget 必须为 1..%d（默认 1 轮 S 档快速验证）", MaxReviveBudget)
+		}
+		stopIf = strings.TrimSpace(opts.StopIf)
+		if stopIf == "" {
+			if it.Lesson != "" {
+				stopIf = fmt.Sprintf("试用 %d 轮内未能打破原死因（%s）则立刻重新排除", budget, it.Lesson)
+			} else {
+				stopIf = fmt.Sprintf("试用 %d 轮内未见正向验证结果则立刻重新排除", budget)
+			}
+		}
+
+		// Ensure there is an open spark linking src -> it for full audit trail.
+		hasOpen := false
+		for i := range it.Sparks {
+			if it.Sparks[i].FromID == src.ID && it.Sparks[i].Status == SparkOpen {
+				hasOpen = true
+				break
+			}
+		}
+		if !hasOpen {
+			now := time.Now().UTC()
+			it.Sparks = append(it.Sparks, Spark{
+				FromID:    src.ID,
+				Note:      reason,
+				Status:    SparkOpen,
+				CreatedAt: now,
+				UpdatedAt: now,
+			})
+		}
+
+		targetID = src.ID
+		it.Status = StatusActive
+		it.Probation = true
+		it.RevivedFrom = src.ID
+		it.StallCount = 0
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = budget
+		it.StopIf = stopIf
+		nb.FocusID = it.ID
+
 	default:
-		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | switch | backtrack | abandon", opts.Action)
+		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | switch | backtrack | abandon | revive", opts.Action)
 	}
 
 	now := time.Now().UTC()
@@ -885,6 +1113,8 @@ func normalizeDecisionAction(raw string) string {
 		return DecisionBacktrack
 	case "abandon", "close", "deadend":
 		return DecisionAbandon
+	case "revive", "reopen":
+		return DecisionRevive
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}

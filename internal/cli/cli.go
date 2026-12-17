@@ -48,6 +48,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdLog(filePath, subArgs, stdout, stderr)
 	case "tag":
 		return cmdTag(filePath, subArgs, stdout, stderr)
+	case "spark":
+		return cmdSpark(filePath, subArgs, stdout, stderr)
 	case "decide":
 		return cmdDecide(filePath, subArgs, stdout, stderr)
 	case "show":
@@ -313,12 +315,14 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
 	cost := fs.String("cost", store.CostS, "实验成本档位: S(快探针) | M(中等验证) | L(重算力/正式卷)")
+	sparks := fs.String("sparks", "", "顺手向另一路线/节点挂一条跨路火花（目标 ID，如 R3）")
+	sparkNote := fs.String("spark-note", "", "跨路火花说明（省略时默认复用本次实验结论）")
 	resolve := fs.Bool("resolve", false, "标记该矛盾已解决或该路线已跑通目标（仅配合 support）")
 	quiet := fs.Bool("quiet", false, "不自动附带打印全局总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"effect": true, "cost": true},
+		map[string]bool{"effect": true, "cost": true, "sparks": true, "spark-note": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -347,6 +351,18 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return handleRuleError(err, nb, stdout, stderr)
 	}
+	var sparkMsg string
+	if strings.TrimSpace(*sparks) != "" {
+		note := strings.TrimSpace(*sparkNote)
+		if note == "" {
+			note = summary
+		}
+		target, sp, sErr := nb.AddSpark(*sparks, res.Item.ID, note)
+		if sErr != nil {
+			return handleRuleError(sErr, nb, stdout, stderr)
+		}
+		sparkMsg = fmt.Sprintf("💡 已挂跨路火花: %s -> %s（%s）\n", sp.FromID, target.ID, sp.Note)
+	}
 	if err := store.Save(path, nb); err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
@@ -357,6 +373,9 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 		resolvedText = " (已标为 resolved)"
 	}
 	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s | %s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, res.Run.EffectiveCost(), resolvedText, res.Run.Summary)
+	if sparkMsg != "" {
+		fmt.Fprint(stdout, sparkMsg)
+	}
 	if res.BudgetWarning != "" {
 		fmt.Fprintf(stdout, "⚠ %s\n", res.BudgetWarning)
 	}
@@ -414,25 +433,80 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdSpark(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("spark", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("from", "", "提供灵感的来源节点 ID（如 F9）")
+	dismiss := fs.Bool("dismiss", false, "将该火花标记为已证伪并熄灭")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"dismiss": true, "h": true, "help": true},
+		map[string]bool{"from": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+	pos := fs.Args()
+	if len(pos) < 2 || strings.TrimSpace(*from) == "" {
+		fmt.Fprintln(stderr, "用法: expnote spark <目标R#|F#> --from <来源R#|F#> \"为什么可能解决目标矛盾\" [--dismiss]")
+		return ExitError
+	}
+	targetID := pos[0]
+	note := strings.TrimSpace(strings.Join(pos[1:], " "))
+
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	if *dismiss {
+		target, err := nb.DismissSpark(targetID, *from, note)
+		if err != nil {
+			return handleRuleError(err, nb, stdout, stderr)
+		}
+		if err := store.Save(path, nb); err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已证伪并熄灭火花 (%s -> %s): %s\n\n", strings.ToUpper(*from), target.ID, note)
+		RenderOverview(stdout, nb)
+		return ExitOK
+	}
+
+	target, sp, err := nb.AddSpark(targetID, *from, note)
+	if err != nil {
+		return handleRuleError(err, nb, stdout, stderr)
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "💡 已挂跨路火花: %s -> %s（%s）\n\n", sp.FromID, target.ID, sp.Note)
+	RenderOverview(stdout, nb)
+	return ExitOK
+}
+
 func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	to := fs.String("to", "", "switch 或 backtrack 的目标节点 ID")
-	budget := fs.Int("budget", 0, "continue 允许追加的实验轮数 (1..5)")
-	stopIf := fs.String("stop-if", "", "continue 承诺的可证伪止损条件")
+	from := fs.String("from", "", "revive 复活所依据的新证据来源节点 ID")
+	budget := fs.Int("budget", 0, "continue(1..5) 或 revive(默认1, 最多2) 允许的实验轮数")
+	stopIf := fs.String("stop-if", "", "continue 或 revive 承诺的可证伪止损条件")
 	reason := fs.String("reason", "", "本次决策理由")
 	lesson := fs.String("lesson", "", "abandon 排除路线/放弃攻关时必须沉淀的死因教训")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"h": true, "help": true},
-		map[string]bool{"to": true, "budget": true, "stop-if": true, "reason": true, "lesson": true},
+		map[string]bool{"to": true, "from": true, "budget": true, "stop-if": true, "reason": true, "lesson": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	pos := fs.Args()
 	if len(pos) < 2 {
-		fmt.Fprintln(stderr, "用法: expnote decide <R#|F#> <continue|switch|backtrack|abandon> [--to <ID>] [--budget N --stop-if \"...\"] [--lesson \"...\"] [--reason \"...\"]")
+		fmt.Fprintln(stderr, "用法: expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if \"...\"] [--lesson \"...\"] [--reason \"...\"]")
 		return ExitError
 	}
 
@@ -445,14 +519,14 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 		ItemID:   pos[0],
 		Action:   pos[1],
 		TargetID: *to,
+		FromID:   *from,
 		Budget:   *budget,
 		StopIf:   *stopIf,
 		Reason:   *reason,
 		Lesson:   *lesson,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
+		return handleRuleError(err, nb, stdout, stderr)
 	}
 	if err := store.Save(path, nb); err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
@@ -460,10 +534,14 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "已记录决策 #%d: %s -> %s", dec.Seq, dec.ItemID, dec.Action)
 	if dec.TargetID != "" {
-		fmt.Fprintf(stdout, " (目标 %s)", dec.TargetID)
+		if dec.Action == store.DecisionRevive {
+			fmt.Fprintf(stdout, " (凭 %s 复活试用)", dec.TargetID)
+		} else {
+			fmt.Fprintf(stdout, " (目标 %s)", dec.TargetID)
+		}
 	}
 	if dec.Budget > 0 {
-		fmt.Fprintf(stdout, " (续期 %d 轮, 止损: %s)", dec.Budget, dec.StopIf)
+		fmt.Fprintf(stdout, " (预算 %d 轮, 止损: %s)", dec.Budget, dec.StopIf)
 	}
 	fmt.Fprintf(stdout, "\n\n")
 	RenderOverview(stdout, nb)
@@ -530,12 +608,14 @@ func printHelp(w io.Writer) {
           [--tag potential|interesting --why "..."] [--no-focus]
                                             在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)
   expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览与预算提示）
-          --effect support|refute|inconclusive [--cost S|M|L] [--resolve] [--quiet]
+          --effect support|refute|inconclusive [--cost S|M|L] [--sparks <目标ID>] [--resolve] [--quiet]
   expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
                                             更新高潜力/有趣标记
-  expnote decide <R#|F#> <continue|switch|backtrack|abandon>
-          [--to <ID>] [--budget 1..5 --stop-if "..."] [--lesson "..."] [--reason "..."]
-                                            红灯/深挖时的显式决策出口（abandon 须写 --lesson 沉淀死因）
+  expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
+                                            挂跨路线灵感火花（不切焦点；--dismiss 标记假火花并熄灯）
+  expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive>
+          [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
+                                            红灯/深挖/复活时的显式决策（abandon 须写 --lesson，revive 须带 --from 进试用期）
   expnote show <R#|F#>                      查看单条路线或矛盾的完整实验与决策历史
 
 退出码:

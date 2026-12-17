@@ -65,3 +65,4 @@ expnote alpha [delta_key]                 # 查看公共库 proven_deltas 团队
 - 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁。
 - `.expnote.json` 建议写入 `.git/info/exclude`，避免污染项目 `git status`。
 - 多 Agent 同仓协作时，按交接轮流更新 `.expnote.json`，不要并发抢写。
+- **双 Agent 科研分工边界（防越修越细）**：将「架构跃迁（Architect）」与「冷面证伪（Skeptic）」解耦——审校方专注复算真假、抓反例与打一刀杀手测试并输出根因尸检，不顺手牵引多轮局部细化微调；统筹/架构方拿到尸检后在单路线 `4` 轮配额内直接做大颗粒度结构跃迁或 `freeze/abandon` 换范式，不顺着审计细项抠小数点。

@@ -30,10 +30,14 @@ description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔�
 3. **跑完立刻如实记账**：运行 `expnote log <R#|F#> "做了什么与结果" --effect support|refute|inconclusive --cost S|M|L [--resolve]`。
    - 普通 `--effect support` 不释放矛盾深度；只有证据足够确认矛盾已解决时才加 `--resolve`。
    - 记完自动回显最新总览与预算提示。
-4. **触线返回退出码 `2` 时必须显式表态**：
-   - 补丁深度达上限（默认 `3`）、同节点连续无进展达上限（默认 `3`）、**`0->1` 单路线累计探索轮次达硬上限（默认 `4`）**、或红灯期另起活跃路线未写 `--solves` 时，命令返回退出码 `2` 并打印总览。
-   - **触及单路线硬上限时已剥夺自批 `continue` 续命权**：必须执行 `expnote decide R# freeze --lesson "实测战绩与架构天花板"` 封存为赛马基线（或 `abandon` 排除），然后立一条**结构机制根本不同**的新路线（必填 `--solves`，并回答 `--ceiling` 架构天花板自检）同台赛马。
-   - 未触及路线硬上限的局部红灯可通过 `expnote decide` 选择：`continue`（小步续期 1..5 轮 + `--stop-if`）/ `switch`（切备选路线）/ `backtrack`（退回上层）/ `freeze` / `abandon`。
+4. **触线返回退出码 `2` 时必须显式表态（三阶自发防陷入体系）**：
+   - **一阶（补丁深度/连败）**：矛盾深度达上限（默认 `3`）或同节点连续无进展达上限（默认 `3`）→ 必须 `decide` 选择 `continue` / `switch` / `backtrack` / `freeze` / `abandon`。
+   - **二阶（单路线硬封顶，默认 `4` 轮）**：`0->1` 期单路线累计探索达 `max_route_runs`（默认 `4`）时**剥夺自批 `continue` 续命权**，必须 `decide R# freeze --lesson "实测战绩与架构天花板"` 封存为赛马基线（或 `abandon`），换结构不同的新路线赛马。
+   - **三阶（连封/排 `3` 条路线未破 `0->1` → 物理破框门禁）**：触发 `PREMISE_AUDIT_REQUIRED` / `PARADIGM_SHIFT_REQUIRED`：
+     1. 必须先执行 `expnote audit --invariants "..." --bottleneck "..." [--by codex]`——**由冷面证伪官直接从源码/checkpoint/评估脚本提取前几条封闭路线一字未动的物理共享不变件与共同未破核心痛点**（防“鱼看不见水”和文字假破框）；
+     2. 新路线必须通过 `expnote route --breaks "..."` 明确物理打破至少一项不变件；
+     3. **跨范式赛马只锁外边界（同一原始数据流 + 同等总参数/算力上限 + 同一端到端评估）**，严禁因「控制变量复用旧权重」锁死内部接口，允许且鼓励抛弃旧权重/旧挂钩从零端到端构建新架构；
+     4. **破框首轮痛点撬动尺**：带 `--breaks` 的新路线前 1–2 轮优先看能否撬动 `audit` 锁定的共同痛点，不要求首轮就在全套综合分上胜过旧框满级基线。
 
 ## 3. 跨路线火花与防假火花复活
 
@@ -49,8 +53,9 @@ description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔�
 ```bash
 expnote                                   # 一屏路线总览（默认折叠已排除路线子树）
 expnote status [--check] [--all]          # --all 展开历史矛盾；--check 遇严重告警返回 2
-expnote init "研究总目标" [--max-depth 3] [--max-stall 3] [--max-route-runs 4]
-expnote route "路线构想" [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
+expnote init "研究总目标" [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--max-paradigm-routes 3]
+expnote route "路线构想" [--breaks "打破的物理不变件"] [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
+expnote audit --invariants "源码/权重物理共享不变件" --bottleneck "共同未破核心痛点" [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--no-focus]
 expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--sparks <目标ID>] [--resolve] [--quiet]
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]

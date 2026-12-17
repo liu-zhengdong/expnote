@@ -24,8 +24,12 @@ func RenderOverview(w io.Writer, nb *store.Notebook) {
 // RenderOverviewWithOptions writes the overview with explicit display options.
 func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptions) {
 	fmt.Fprintf(w, "[GOAL] %s\n", nb.Goal)
-	fmt.Fprintf(w, "  phase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
-		nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall, nb.Config.MaxRouteRuns)
+	modeText := ""
+	if nb.IsWild() {
+		modeText = "mode=WILD  "
+	}
+	fmt.Fprintf(w, "  %sphase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
+		modeText, nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall, nb.EffectiveMaxRouteRuns())
 
 	// 1. You Are Here
 	if focus := nb.FindItem(nb.FocusID); focus != nil {
@@ -93,21 +97,38 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		}
 	}
 
-	// 2b. Frozen Showdown Baselines
+	// 2b. Frozen Showdown Baselines / Wild Specimens
 	if len(baselines) > 0 {
-		fmt.Fprintf(w, "\n[BASELINES (赛马对照基线)]\n")
+		if nb.IsWild() {
+			fmt.Fprintf(w, "\n[SPECIMENS & BASELINES (奇异标本与对照基线)]\n")
+		} else {
+			fmt.Fprintf(w, "\n[BASELINES (赛马对照基线)]\n")
+		}
 		for _, r := range baselines {
 			desc := nb.SubtreeDescendantCount(r.ID)
 			subCosts := nb.SubtreeCostCounts(r.ID)
 			var meta []string
-			meta = append(meta, "已封存基线", fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
+			badge := "⛨"
+			label := "已封存基线"
+			if r.Novelty != "" {
+				badge = "🧬"
+				label = "奇异标本"
+			}
+			meta = append(meta, label, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
 			collapsed := !opts.ExpandClosed && desc > 0
 			if collapsed {
 				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
 			}
-			fmt.Fprintf(w, "  ⛨ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
+			fmt.Fprintf(w, "  %s %s %s  [%s]\n", badge, r.ID, r.Title, strings.Join(meta, " | "))
+			if r.Novelty != "" {
+				fmt.Fprintf(w, "      新机制: %s\n", r.Novelty)
+			}
 			if r.Lesson != "" {
-				fmt.Fprintf(w, "      战绩/天花板: %s\n", r.Lesson)
+				if r.Novelty != "" {
+					fmt.Fprintf(w, "      体征/奇异信号: %s\n", r.Lesson)
+				} else {
+					fmt.Fprintf(w, "      战绩/天花板: %s\n", r.Lesson)
+				}
 			}
 			for _, sp := range r.Sparks {
 				if sp.Status == store.SparkOpen {
@@ -126,7 +147,9 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 	// 3. Active & Candidate Routes
 	fmt.Fprintf(w, "\n[ROUTES]\n")
 	if len(live) == 0 {
-		if len(excluded) == 0 && len(baselines) == 0 {
+		if nb.IsWild() {
+			fmt.Fprintf(w, "  (当前无在研新物种，请抛开旧积木放飞立项: expnote route \"新物种\" --novelty \"新动力学\" --taboo \"踩碎哪条主流教条\" [--hybrid \"R?+R?\"])\n")
+		} else if len(excluded) == 0 && len(baselines) == 0 {
 			fmt.Fprintf(w, "  (暂无技术路线，可用 expnote route \"路线构想\" --e2e \"如何验证目标\" --ceiling \"结构上限\" 添加)\n")
 		} else {
 			fmt.Fprintf(w, "  (当前无推进中路线，请提出与已有基线/死路结构本质不同的新路线同台赛马: expnote route \"...\" --solves \"...\" --ceiling \"...\")\n")
@@ -179,10 +202,20 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 	// 6. Meta Method Budget Hints
 	hints := nb.BudgetHints()
 	if len(hints) > 0 {
-		fmt.Fprintf(w, "\n[BUDGET HINT]\n")
+		if nb.IsWild() {
+			fmt.Fprintf(w, "\n[WILD MODE]\n")
+		} else {
+			fmt.Fprintf(w, "\n[BUDGET HINT]\n")
+		}
 		for _, h := range hints {
 			fmt.Fprintf(w, "  -> %s\n", h)
 		}
+	}
+
+	// 6b. Cross-disciplinary provocation in wild mode
+	if nb.IsWild() {
+		fmt.Fprintf(w, "\n[WILD PROVOCATION (跨学科放飞挑衅)]\n")
+		fmt.Fprintf(w, "  ⚡ %s\n", nb.WildProvocation())
 	}
 
 	// 7. Team Alpha (beats-SOTA proven increments from shared commons DB)
@@ -217,7 +250,7 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 
 	var meta []string
 	meta = append(meta, statusLabel(r))
-	if r.EndToEnd == "" && (r.Status == store.StatusActive || r.Status == store.StatusCandidate) {
+	if !nb.IsWild() && r.EndToEnd == "" && (r.Status == store.StatusActive || r.Status == store.StatusCandidate) {
 		meta = append(meta, "雏形·未接端到端")
 	}
 	subCosts := nb.SubtreeCostCounts(r.ID)
@@ -226,9 +259,13 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	} else {
 		meta = append(meta, subCosts.String())
 	}
-	if nb.Config.MaxRouteRuns > 0 && !nb.IsBreakthroughRoute(r.ID) && r.Status != store.StatusResolved {
-		quota := fmt.Sprintf("探索配额%d/%d", subCosts.Total(), nb.Config.MaxRouteRuns)
-		if subCosts.Total() >= nb.Config.MaxRouteRuns {
+	if capRuns := nb.EffectiveMaxRouteRuns(); capRuns > 0 && !nb.IsBreakthroughRoute(r.ID) && r.Status != store.StatusResolved {
+		quotaLabel := "探索配额"
+		if nb.IsWild() {
+			quotaLabel = "闪电配额"
+		}
+		quota := fmt.Sprintf("%s%d/%d", quotaLabel, subCosts.Total(), capRuns)
+		if subCosts.Total() >= capRuns {
 			quota += "!"
 		}
 		meta = append(meta, quota)
@@ -249,6 +286,15 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 		} else {
 			fmt.Fprintf(w, "     ↳ 凭 %s 复活\n", r.RevivedFrom)
 		}
+	}
+	if r.Novelty != "" {
+		fmt.Fprintf(w, "     ↳ 新物种机制: %s\n", r.Novelty)
+	}
+	if r.Taboo != "" {
+		fmt.Fprintf(w, "     ↳ 踩碎教条: %s\n", r.Taboo)
+	}
+	if r.Hybrid != "" {
+		fmt.Fprintf(w, "     ↳ 跨物种杂交: %s\n", r.Hybrid)
 	}
 	if r.Breaks != "" {
 		fmt.Fprintf(w, "     ↳ 破框打破: %s\n", r.Breaks)
@@ -376,6 +422,15 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 		fmt.Fprintf(w, " | 所属: %s | 未解矛盾深度: %d/%d", it.ParentID, nb.UnresolvedFlawDepth(it.ID), nb.Config.MaxDepth)
 	}
 	fmt.Fprintln(w)
+	if it.Novelty != "" {
+		fmt.Fprintf(w, "  新物种机制: %s\n", it.Novelty)
+	}
+	if it.Taboo != "" {
+		fmt.Fprintf(w, "  踩碎主流教条: %s\n", it.Taboo)
+	}
+	if it.Hybrid != "" {
+		fmt.Fprintf(w, "  跨物种杂交: %s\n", it.Hybrid)
+	}
 	if it.Breaks != "" {
 		fmt.Fprintf(w, "  破框打破大前提: %s\n", it.Breaks)
 	}

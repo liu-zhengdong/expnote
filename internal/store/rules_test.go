@@ -567,3 +567,96 @@ func TestTier3ParadigmShiftAuditAndBreaksGate(t *testing.T) {
 		t.Fatalf("expected paradigm-shift bottleneck lever hint, got: %v", nb.BudgetHints())
 	}
 }
+
+func TestWildModeGatesAndTwoRunLightningCap(t *testing.T) {
+	nb, err := NewNotebook(InitOptions{Goal: "探索本质统一的神经学习动力学"})
+	if err != nil {
+		t.Fatalf("NewNotebook failed: %v", err)
+	}
+	if nb.IsWild() || nb.EffectiveMaxRouteRuns() != DefaultMaxRouteRuns {
+		t.Fatalf("expected default normal mode with cap %d", DefaultMaxRouteRuns)
+	}
+
+	if _, err := nb.SetMode("bogus"); err == nil {
+		t.Fatalf("expected invalid mode error")
+	}
+	mode, err := nb.SetMode("wild")
+	if err != nil || mode != ModeWild || !nb.IsWild() {
+		t.Fatalf("SetMode wild failed: mode=%q err=%v", mode, err)
+	}
+	if nb.EffectiveMaxRouteRuns() != DefaultWildRouteRuns {
+		t.Fatalf("expected wild cap %d, got %d", DefaultWildRouteRuns, nb.EffectiveMaxRouteRuns())
+	}
+	if nb.ResearchPhase() != PhaseWild {
+		t.Fatalf("expected PhaseWild, got %q", nb.ResearchPhase())
+	}
+
+	// Anti-Lego gate: missing --novelty blocked.
+	var gateErr *GateError
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "滑窗+DeltaNet拼装"}); !errors.As(err, &gateErr) || gateErr.Code != "WILD_NOVELTY_REQUIRED" {
+		t.Fatalf("expected WILD_NOVELTY_REQUIRED, got %v", err)
+	}
+	// Missing --taboo blocked.
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "怪异动力学", Novelty: "复数耦合振子相位编码"}); !errors.As(err, &gateErr) || gateErr.Code != "WILD_TABOO_REQUIRED" {
+		t.Fatalf("expected WILD_TABOO_REQUIRED, got %v", err)
+	}
+	// Candidate allowed without novelty/taboo.
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "灵感草稿", Candidate: true}); err != nil {
+		t.Fatalf("candidate route in wild mode should be allowed, got %v", err)
+	}
+
+	// Active wild route with novelty + taboo succeeds.
+	r, err := nb.AddRoute(AddRouteOptions{
+		Title:   "复数相位共振记忆场",
+		Novelty: "阻尼耦合复数振子相位差编码长期记忆，频段自然隔离",
+		Taboo:   "禁用静态实数权重与外层AdamW优化器",
+		Hybrid:  "波动物理+控制论",
+	})
+	if err != nil {
+		t.Fatalf("wild AddRoute failed: %v", err)
+	}
+	p1 := nb.WildProvocation()
+	if p1 == "" {
+		t.Fatalf("expected non-empty wild provocation")
+	}
+
+	// Logging M-tier in wild mode triggers soft budget warning, does not unlock 1->10 exploit.
+	res1, err := nb.LogRun(LogOptions{ItemID: r.ID, Summary: "S/M验证真活了且零AdamW能学", Effect: EffectSupport, Cost: CostM})
+	if err != nil {
+		t.Fatalf("LogRun 1 failed: %v", err)
+	}
+	if res1.BudgetWarning == "" {
+		t.Fatalf("expected wild M-tier budget warning")
+	}
+	if nb.IsBreakthroughRoute(r.ID) {
+		t.Fatalf("wild mode must not lock into 1->10 exploit")
+	}
+
+	// Second run hits wild 2-run lightning cap immediately.
+	res2, err := nb.LogRun(LogOptions{ItemID: r.ID, Summary: "第2轮验证相位频段分离", Effect: EffectSupport, Cost: CostS})
+	if err != nil {
+		t.Fatalf("LogRun 2 failed: %v", err)
+	}
+	if !res2.TriggeredReview {
+		t.Fatalf("expected wild 2-run cap to trigger review")
+	}
+	if _, err := nb.LogRun(LogOptions{ItemID: r.ID, Summary: "第3轮试图偷跑", Effect: EffectSupport, Cost: CostS}); !errors.As(err, &gateErr) || gateErr.Code != "ROUTE_CAP_REACHED" {
+		t.Fatalf("expected ROUTE_CAP_REACHED on 3rd wild run, got %v", err)
+	}
+	if _, err := nb.Decide(DecideOptions{ItemID: r.ID, Action: DecisionContinue, Budget: 1, StopIf: "x", Reason: "再试试"}); !errors.As(err, &gateErr) || gateErr.Code != "ROUTE_CAP_NO_CONTINUE" {
+		t.Fatalf("expected ROUTE_CAP_NO_CONTINUE in wild mode, got %v", err)
+	}
+
+	// Freeze into specimen library works cleanly.
+	if _, err := nb.Decide(DecideOptions{ItemID: r.ID, Action: DecisionFreeze, Lesson: "真活了且零AdamW无遗忘，但总分暂落后0.2"}); err != nil {
+		t.Fatalf("freeze specimen failed: %v", err)
+	}
+
+	// Switching back to normal restores 4-run cap.
+	if _, err := nb.SetMode("normal"); err != nil {
+		t.Fatalf("SetMode normal failed: %v", err)
+	}
+	if nb.IsWild() || nb.EffectiveMaxRouteRuns() != DefaultMaxRouteRuns {
+		t.Fatalf("expected normal mode restored with cap %d, got %d", DefaultMaxRouteRuns, nb.EffectiveMaxRouteRuns())
+	}
+}

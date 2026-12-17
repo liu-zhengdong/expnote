@@ -324,3 +324,56 @@ func TestCLITier3ParadigmShiftAuditAndBreaks(t *testing.T) {
 		t.Fatalf("expected breaks line and bottleneck lever hint:\n%s", out)
 	}
 }
+
+func TestCLIWildModeWorkflow(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+
+	if code, _, errOut := runCLI(t, file, "init", "纯跨学科神经学习动力学探索", "--mode", "wild"); code != ExitOK {
+		t.Fatalf("init wild failed (%d): %s", code, errOut)
+	}
+
+	// Plain Lego route blocked in wild mode.
+	code, _, errOut := runCLI(t, file, "route", "滑窗+DeltaNet+AdamW微调")
+	if code != ExitGate || !strings.Contains(errOut, "--novelty") {
+		t.Fatalf("expected wild novelty gate, got %d (%s)", code, errOut)
+	}
+
+	// Wild route with novelty + taboo + hybrid succeeds and renders wild markers.
+	code, out, errOut := runCLI(t, file, "route", "自指反应扩散神经场",
+		"--novelty", "短程激活+长程抑制反应扩散自发形成功能斑图，权重自指更新",
+		"--taboo", "彻底禁用外层AdamW与softmax注意力",
+		"--hybrid", "反应扩散化学+自指计算",
+	)
+	if code != ExitOK {
+		t.Fatalf("wild route failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"mode=WILD", "新物种机制:", "踩碎教条:", "跨物种杂交:", "闪电配额0/2", "WILD PROVOCATION"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in wild output:\n%s", want, out)
+		}
+	}
+
+	// 2 runs hit lightning cap, freeze renders as specimen with DNA badge.
+	if code, _, errOut := runCLI(t, file, "log", "R1", "首轮S档确认真活了，零AdamW不爆炸", "--effect", "support", "--cost", "S", "--quiet"); code != ExitOK {
+		t.Fatalf("log 1 failed (%d): %s", code, errOut)
+	}
+	if code, _, _ := runCLI(t, file, "log", "R1", "次轮确认零优化器抗遗忘奇异信号", "--effect", "support", "--cost", "S", "--quiet"); code != ExitGate {
+		t.Fatalf("expected ExitGate on 2nd wild run cap, got %d", code)
+	}
+	code, out, errOut = runCLI(t, file, "decide", "R1", "freeze", "--lesson", "真活了+零AdamW奇异信号，暂输总分0.18")
+	if code != ExitOK {
+		t.Fatalf("freeze wild specimen failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "SPECIMENS & BASELINES") || !strings.Contains(out, "🧬 R1") {
+		t.Fatalf("expected specimen section and DNA badge:\n%s", out)
+	}
+
+	// Switch back to normal via `expnote mode normal`.
+	code, out, errOut = runCLI(t, file, "mode", "normal")
+	if code != ExitOK {
+		t.Fatalf("mode normal failed (%d): %s", code, errOut)
+	}
+	if strings.Contains(out, "mode=WILD") || !strings.Contains(out, "max_route_runs=4") {
+		t.Fatalf("expected normal mode restored:\n%s", out)
+	}
+}

@@ -52,6 +52,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdSpark(filePath, subArgs, stdout, stderr)
 	case "audit":
 		return cmdAudit(filePath, subArgs, stdout, stderr)
+	case "mode":
+		return cmdMode(filePath, subArgs, stdout, stderr)
 	case "decide":
 		return cmdDecide(filePath, subArgs, stdout, stderr)
 	case "show":
@@ -147,13 +149,15 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "单条路线上未解决矛盾/补丁链最大深度")
 	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同节点连续无进展告警阈值")
 	maxRouteRuns := fs.Int("max-route-runs", store.DefaultMaxRouteRuns, "0->1 期单条路线累计探索轮次硬上限（到期须 freeze 成基线或 abandon，禁自批 continue）")
+	wildRouteRuns := fs.Int("wild-route-runs", store.DefaultWildRouteRuns, "wild 癫狂模式单物种闪电试错轮次硬上限（默认 2 轮 S 档）")
+	mode := fs.String("mode", store.ModeNormal, "探索模式: normal(常规严审) | wild(癫狂求新)")
 	maxParadigmRoutes := fs.Int("max-paradigm-routes", store.DefaultMaxParadigmRoutes, "0->1 期连续封存/排除多少条路线后强制触发三阶破框物理不变件审计")
 	stalePotential := fs.Int("stale-potential", store.DefaultStalePotential, "高潜力方向搁置提醒轮数")
 	force := fs.Bool("force", false, "若已存在笔记本则覆盖重建")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"force": true, "h": true, "help": true},
-		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "max-paradigm-routes": true, "stale-potential": true},
+		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "wild-route-runs": true, "mode": true, "max-paradigm-routes": true, "stale-potential": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -178,9 +182,11 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 
 	nb, err := store.NewNotebook(store.InitOptions{
 		Goal:              goal,
+		Mode:              *mode,
 		MaxDepth:          *maxDepth,
 		MaxStall:          *maxStall,
 		MaxRouteRuns:      *maxRouteRuns,
+		WildRouteRuns:     *wildRouteRuns,
 		MaxParadigmRoutes: *maxParadigmRoutes,
 		StalePotential:    *stalePotential,
 	})
@@ -231,20 +237,23 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	e2e := fs.String("e2e", "", "该路线如何端到端接回总目标（留空则标为雏形）")
 	ceiling := fs.String("ceiling", "", "架构天花板自检：修到100分时它是否真正具备目标核心能力，而非隔离补丁路由器")
 	breaks := fs.String("breaks", "", "三阶破框声明：物理打破前几条封闭路线哪项共享不变件（如抛弃冻结旧骨干/旧外挂接口）")
+	novelty := fs.String("novelty", "", "WILD 模式必填：剥掉现成模块名后，真正新造了什么数学/物理计算动力学")
+	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎了哪条主流教条（如禁外层AdamW/禁全局反传/禁softmax）")
+	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3 或 统计物理+发育生物）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "tag": true, "why": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -260,6 +269,9 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		EndToEnd:  *e2e,
 		Ceiling:   *ceiling,
 		Breaks:    *breaks,
+		Novelty:   *novelty,
+		Taboo:     *taboo,
+		Hybrid:    *hybrid,
 		Tag:       *tag,
 		TagWhy:    *why,
 		Candidate: *candidate,
@@ -538,6 +550,37 @@ func cmdAudit(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdMode(filePath string, args []string, stdout, stderr io.Writer) int {
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if len(args) == 0 {
+		fmt.Fprintf(stdout, "当前模式: %s（切换命令: expnote mode wild | expnote mode normal）\n", nb.EffectiveMode())
+		if nb.IsWild() {
+			fmt.Fprintf(stdout, "⚡ 当前跨学科挑衅: %s\n", nb.WildProvocation())
+		}
+		return ExitOK
+	}
+	mode, err := nb.SetMode(args[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if mode == store.ModeWild {
+		fmt.Fprintf(stdout, "⚡ 已切入癫狂探索模式（WILD）：强制 --novelty + --taboo 防乐高门禁，单物种 %d 轮 S 档闪电验生命体征，允许暂输 SOTA！\n\n", nb.EffectiveMaxRouteRuns())
+	} else {
+		fmt.Fprintf(stdout, "已切回常规严审模式（NORMAL）：单路线 %d 轮赛马配额，按全指标正面撞 SOTA。\n\n", nb.EffectiveMaxRouteRuns())
+	}
+	RenderOverview(stdout, nb)
+	return ExitOK
+}
+
 func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -660,9 +703,11 @@ func printHelp(w io.Writer) {
 用法:
   expnote [--file path]                     查看一屏科研路线总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
-          [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--max-paradigm-routes 3] [--stale-potential 5] [--force]
+          [--mode normal|wild] [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--wild-route-runs 2] [--max-paradigm-routes 3] [--stale-potential 5] [--force]
+  expnote mode [normal|wild]                查看或切换探索模式（wild=癫狂跨学科求新模式，强制 --novelty/--taboo，2 轮 S 档闪电验活）
   expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
   expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
+          [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
           [--breaks "打破的物理不变件"] [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
           [--tag potential|interesting --why "..."] [--candidate]
   expnote audit --invariants "..." --bottleneck "..." [--by codex]

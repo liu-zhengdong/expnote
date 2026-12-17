@@ -1,6 +1,6 @@
 ---
 name: expnote
-description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔记本（`.expnote.json`）：按 `Goal -> Route -> Flaw -> Lesson` 梳理技术路线、暴露的核心矛盾与排除死因，执行补丁深度与卡死轻门禁、按 `S/M/L` 成本与阶段引导科研预算分配（Meta Method），以及跨路线火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、项目目录存在 `.expnote.json`、需要抬头看全局路线或合理分配实验预算、或用户提到 `expnote` /「实验总览器」/「科研笔记」时使用。普通单次功能开发与常规代码修复不触发。
+description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔记本（`.expnote.json`）：按 `Goal -> Route -> Flaw -> Lesson` 梳理技术路线、暴露的核心矛盾与排除死因，支持 `normal`（严审赛马）与 `wild`（纯跨学科癫狂求新，强制 `--novelty`/`--taboo` 防乐高与 2 轮 S 档闪电验活）双模式切换、补丁深度与卡死轻门禁、按 `S/M/L` 成本与阶段引导科研预算分配（Meta Method），以及跨路线火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、项目目录存在 `.expnote.json`、需要抬头看全局路线或合理分配实验预算、或用户提到 `expnote` /「实验总览器」/「科研笔记」/「癫狂探索模式」时使用。普通单次功能开发与常规代码修复不触发。
 ---
 
 # expnote：科研路线总览与预算引导
@@ -39,7 +39,21 @@ description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔�
      3. **跨范式赛马只锁外边界（同一原始数据流 + 同等总参数/算力上限 + 同一端到端评估）**，严禁因「控制变量复用旧权重」锁死内部接口，允许且鼓励抛弃旧权重/旧挂钩从零端到端构建新架构；
      4. **破框首轮痛点撬动尺**：带 `--breaks` 的新路线前 1–2 轮优先看能否撬动 `audit` 锁定的共同痛点，不要求首轮就在全套综合分上胜过旧框满级基线。
 
-## 3. 跨路线火花与防假火花复活
+## 3. 癫狂跨学科探索模式（`expnote mode wild`）
+
+当研究陷入「成熟积木乐高拼装」（如滑窗 + 现成状态层 + 优化器加一行）而需要从 `-1 -> 0` 孵化真正原创的神经/物理新物种时，执行 `expnote mode wild` 切入癫狂求新模式（随时可 `expnote mode normal` 切回严审打榜）：
+
+1. **反平庸乐高硬门禁**：立活跃新物种强制填写 `--novelty`（剥掉现成模块名后真正新造了什么数学/物理计算动力学）与 `--taboo`（本次故意踩碎了哪条主流教条），可选 `--hybrid "R1+R3"` 标明跨物种暴力杂交来源。
+2. **2 轮 S 档闪电验「3 条生命体征」（允许暂输 SOTA）**：单物种配额压至 `2` 轮 S 档（不砸重算力 M/L），不拿第一版总分掐死新物种，只验：
+   - **真活了**：真实流里不 NaN、不坍缩、loss 真在学；
+   - **有反常识奇异信号**：哪怕总分暂落后于打磨十年的 SOTA，在抗遗忘形态、零外层优化器自演化、极低算力、跨阶段涌现等至少一维展现出老架构没有的怪特性；
+   - **非换皮**：不是给旧积木起玄学名字。
+3. **奇异标本库与跨学科挑衅**：`2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬` 标示）供跨物种杂交；没活或换皮立刻 `abandon` 速杀。每次 `expnote` 自动轮换输出跨学科放飞挑衅（统计物理、波动干涉、发育生物、计算神经科学、反应-扩散化学、控制论、生态博弈、非平衡热力学、李群几何、自指计算等）。
+4. **双 Agent 角色在 `wild` 模式下同步切档**：
+   - **架构方（Architect / 异端发明家）**：主动撞碎主流教条、跨学科放飞与暴力杂交，2 轮 S 档闪电验生命体征；
+   - **证伪方（Skeptic / 防假疯狂鉴伪官）**：在 `wild` 模式下**禁止因为「总分暂输 SOTA」枪毙新物种**，专门负责一刀扒皮“换皮乐高”与排查 NaN/泄漏/假信号；真活且真怪异则放行收标本或杂交。孵出真物种后再切 `expnote mode normal` 正面多种子撞 SOTA。
+
+## 4. 跨路线火花与防假火花复活
 
 - **随手接住灵感（不打断主线）**：在 `R6/F9` 发现某结论可能破除已排除路线 `R3` 的死因时，执行 `expnote spark R3 --from F9 "原因"`（或在 `log` 时附 `--sparks R3`）。总览会在 `R3` 死因下点亮 `💡 跨路火花`。
 - **凭新证据进入试用期复活**：`expnote decide R3 revive --from F9 --reason "..."`（默认只批 `1` 轮 `S` 档试用预算，最多 `2` 轮）。
@@ -48,13 +62,14 @@ description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔�
   - 假火花失败（`refute` / `inconclusive`）立刻触发红灯要求 `abandon`，火花自动标为 `disproved` 熄灯留疤，且**永久拦截用同一来源 `--from F9` 二次复活**。
   - 未复活前已证伪的误判火花可用 `expnote spark R3 --from F9 --dismiss "原因"` 熄灭。
 
-## 4. 命令速查
+## 5. 命令速查
 
 ```bash
 expnote                                   # 一屏路线总览（默认折叠已排除路线子树）
 expnote status [--check] [--all]          # --all 展开历史矛盾；--check 遇严重告警返回 2
-expnote init "研究总目标" [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--max-paradigm-routes 3]
-expnote route "路线构想" [--breaks "打破的物理不变件"] [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
+expnote mode [normal|wild]                # 查看或切换模式（wild=癫狂跨学科求新，强制 --novelty/--taboo，2 轮 S 档闪电验活）
+expnote init "研究总目标" [--mode normal|wild] [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--wild-route-runs 2] [--max-paradigm-routes 3]
+expnote route "路线构想" [--novelty "新动力学"] [--taboo "踩碎教条"] [--hybrid "R1+R3"] [--breaks "打破的物理不变件"] [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
 expnote audit --invariants "源码/权重物理共享不变件" --bottleneck "共同未破核心痛点" [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--no-focus]
 expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--sparks <目标ID>] [--resolve] [--quiet]
@@ -65,7 +80,7 @@ expnote show <R#|F#>                      # 查看单节点完整实验、火花
 expnote alpha [delta_key]                 # 查看公共库 proven_deltas 团队超越公开 SOTA 的私有实证增量与源码入口
 ```
 
-## 5. 协作约定
+## 6. 协作约定
 
 - 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁。
 - `.expnote.json` 建议写入 `.git/info/exclude`，避免污染项目 `git status`。

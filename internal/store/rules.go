@@ -8,17 +8,34 @@ import (
 
 type InitOptions struct {
 	Goal              string
+	Mode              string
 	MaxDepth          int
 	MaxStall          int
 	MaxRouteRuns      int
+	WildRouteRuns     int
 	MaxParadigmRoutes int
 	StalePotential    int
+}
+
+func NormalizeMode(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "normal", "standard", "std":
+		return ModeNormal, nil
+	case "wild", "crazy", "mad", "explore":
+		return ModeWild, nil
+	default:
+		return "", fmt.Errorf("无效模式 %q，可选值: normal | wild", raw)
+	}
 }
 
 func NewNotebook(opts InitOptions) (*Notebook, error) {
 	goal := strings.TrimSpace(opts.Goal)
 	if goal == "" {
 		return nil, fmt.Errorf("研究总目标不能为空")
+	}
+	mode, err := NormalizeMode(opts.Mode)
+	if err != nil {
+		return nil, err
 	}
 	maxDepth := opts.MaxDepth
 	if maxDepth <= 0 {
@@ -32,6 +49,10 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 	if maxRouteRuns <= 0 {
 		maxRouteRuns = DefaultMaxRouteRuns
 	}
+	wildRouteRuns := opts.WildRouteRuns
+	if wildRouteRuns <= 0 {
+		wildRouteRuns = DefaultWildRouteRuns
+	}
 	maxParadigmRoutes := opts.MaxParadigmRoutes
 	if maxParadigmRoutes <= 0 {
 		maxParadigmRoutes = DefaultMaxParadigmRoutes
@@ -44,10 +65,12 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 	return &Notebook{
 		Version: CurrentVersion,
 		Goal:    goal,
+		Mode:    mode,
 		Config: Config{
 			MaxDepth:          maxDepth,
 			MaxStall:          maxStall,
 			MaxRouteRuns:      maxRouteRuns,
+			WildRouteRuns:     wildRouteRuns,
 			MaxParadigmRoutes: maxParadigmRoutes,
 			StalePotential:    stalePotential,
 		},
@@ -55,6 +78,65 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, nil
+}
+
+// EffectiveMode returns the normalized active exploration mode ("normal" or "wild").
+func (nb *Notebook) EffectiveMode() string {
+	if strings.ToLower(strings.TrimSpace(nb.Mode)) == ModeWild {
+		return ModeWild
+	}
+	return ModeNormal
+}
+
+// IsWild reports whether the notebook is currently in wild cross-disciplinary ideation mode.
+func (nb *Notebook) IsWild() bool {
+	return nb.EffectiveMode() == ModeWild
+}
+
+// EffectiveMaxRouteRuns returns the active per-route run cap (2 in wild mode, MaxRouteRuns in normal mode).
+func (nb *Notebook) EffectiveMaxRouteRuns() int {
+	if nb.IsWild() {
+		if nb.Config.WildRouteRuns > 0 {
+			return nb.Config.WildRouteRuns
+		}
+		return DefaultWildRouteRuns
+	}
+	return nb.Config.MaxRouteRuns
+}
+
+// SetMode switches the notebook between "normal" and "wild" exploration modes.
+func (nb *Notebook) SetMode(raw string) (string, error) {
+	mode, err := NormalizeMode(raw)
+	if err != nil {
+		return "", err
+	}
+	nb.Mode = mode
+	if mode == ModeWild && nb.Config.WildRouteRuns <= 0 {
+		nb.Config.WildRouteRuns = DefaultWildRouteRuns
+	}
+	nb.UpdatedAt = time.Now().UTC()
+	return mode, nil
+}
+
+var wildProvocations = []string{
+	"[统计物理 · 能量平衡] 彻底抛弃单向逐层前向与全局反传，把推理与学习统一为局部自由能/势能函数的松弛动力学（预测误差即局部势能梯度），会怎样？",
+	"[波动物理 · 复数振子与干涉] 记忆不再是静态实数矩阵，而是带固有频率与阻尼的复数耦合振子场：信息编码在相位差与共振同步中，不同领域自然落入不同频段，会怎样？",
+	"[发育生物学 · 形态发生与凋亡] 网络不再是固定宽度张量，而是像胚胎发育一样：局部高惊喜区有丝分裂增殖新通路，长期沉默或冗余单元自发凋亡剪枝，会怎样？",
+	"[计算神经科学 · 局部预测编码与零扰动守恒] 禁用全局反传盲拽整网：每层只预测下一刻激活，已看懂的子电路天然误差为零、物理零扰动（天然抗遗忘），仅惊喜残差驱动局部重塑，会怎样？",
+	"[计算本质 · 自指权重与内生学习律] 彻底删除外层手写优化器（AdamW/SGD），让权重自己参与计算下一刻权重该如何更新（自指权重 / 嵌套可微更新算子），会怎样？",
+	"[反应-扩散化学 · 图灵斑图与局部竞争] 神经元/通道间通过短程激活 + 长程抑制的反应-扩散动力学自发形成局部功能斑图，彻底消灭中心化路由器与人工分桶，会怎样？",
+	"[控制论 · 连续谱多时间尺度结晶] 打破「快状态 S_t」与「慢权重 W」的二元割裂，用同一条多时间常数反馈控制方程让持续残差自发从快态积分结晶进慢结构，会怎样？",
+	"[博弈论与生态学 · 稀疏生态位竞争] 把每个计算单元当作争夺有限“预测信用”与“能量预算”的物种，靠局部零和博弈与生态位分化自发分工，无需任何全局门控，会怎样？",
+	"[非平衡热力学 · 耗散压缩结构] 把记忆写入建模为耗散结构形成过程：高熵瞬态噪声被热耗散冲走，仅跨步可压缩的因果秩序沉淀为低熵慢吸引子，会怎样？",
+	"[动力系统 · 混沌边缘与吸引子分岔] 让系统主动维持在 Lyapunov 指数接近 0 的混沌边缘，靠输入驱动的分岔在记忆吸引子盆地间切换，而非显式擦除门，会怎样？",
+	"[代数与几何 · 李群/流形保体积旋转] 权重与状态演化不再是欧氏空间里互相冲毁的加法覆写，而是正交群/辛群流形上的保体积旋转与平行移动，会怎样？",
+	"[异端暴力杂交 · 跨物种嫁接] 从已有奇异标本或完全不同的两门学科里强挑两个怪异机制（--hybrid \"R?+R?\"），把它们的动力学方程硬拧进同一个计算单元，看是否爆发意外化学反应！",
+}
+
+// WildProvocation returns a rotating cross-disciplinary provocation for wild mode.
+func (nb *Notebook) WildProvocation() string {
+	idx := (len(nb.Routes()) + nb.TotalRuns) % len(wildProvocations)
+	return wildProvocations[idx]
 }
 
 // FindItem looks up a route or flaw by ID (case-insensitive).
@@ -236,10 +318,11 @@ func (nb *Notebook) IsEffectivelyClosed(itemID string) bool {
 	return false
 }
 
-// RouteCapExceeded checks whether itemID's enclosing route has hit the 0->1 run cap
+// RouteCapExceeded checks whether itemID's enclosing route has hit the active run cap
 // without achieving a genuine 1->10 breakthrough (and is not in revive probation).
 func (nb *Notebook) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
-	if nb.Config.MaxRouteRuns <= 0 {
+	capRuns := nb.EffectiveMaxRouteRuns()
+	if capRuns <= 0 {
 		return nil, 0, 0, false
 	}
 	root := nb.RootRouteOf(itemID)
@@ -247,10 +330,10 @@ func (nb *Notebook) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
 		return nil, 0, 0, false
 	}
 	if nb.IsBreakthroughRoute(root.ID) {
-		return root, nb.SubtreeRunCount(root.ID), nb.Config.MaxRouteRuns, false
+		return root, nb.SubtreeRunCount(root.ID), capRuns, false
 	}
 	used := nb.SubtreeRunCount(root.ID)
-	return root, used, nb.Config.MaxRouteRuns, used >= nb.Config.MaxRouteRuns
+	return root, used, capRuns, used >= capRuns
 }
 
 // ClosedRoutesSinceLastBreak returns routes that ended as baseline/abandoned
@@ -275,8 +358,9 @@ func (nb *Notebook) ClosedRoutesSinceLastBreak() []*Item {
 
 // ParadigmShiftNeeded reports whether the notebook has accumulated >= MaxParadigmRoutes
 // consecutive closed (baseline/abandoned) routes without a genuine 1->10 breakthrough.
+// Disabled in wild mode where every route already enforces --novelty + --taboo rapid turnover.
 func (nb *Notebook) ParadigmShiftNeeded() ([]*Item, bool) {
-	if nb.Config.MaxParadigmRoutes <= 0 || len(nb.BreakthroughRoutes()) > 0 {
+	if nb.IsWild() || nb.Config.MaxParadigmRoutes <= 0 || len(nb.BreakthroughRoutes()) > 0 {
 		return nil, false
 	}
 	closed := nb.ClosedRoutesSinceLastBreak()
@@ -385,6 +469,9 @@ type AddRouteOptions struct {
 	EndToEnd  string // How this route connects back to the Goal (optional; empty marks it as prototype)
 	Ceiling   string // Architectural ceiling check: what it achieves even if polished to 100%
 	Breaks    string // Which physical shared invariant from PremiseAudit this paradigm-shift route breaks
+	Novelty   string // Wild mode: genuinely new dynamics/mechanism invented beyond existing Lego blocks
+	Taboo     string // Wild mode: which mainstream dogma is intentionally broken
+	Hybrid    string // Optional: cross-species hybridization parents (e.g. "R1+R3")
 	Tag       string
 	TagWhy    string
 	Candidate bool // When true, register as candidate route without taking focus
@@ -407,6 +494,29 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	e2e := strings.TrimSpace(opts.EndToEnd)
 	ceiling := strings.TrimSpace(opts.Ceiling)
 	breaks := strings.TrimSpace(opts.Breaks)
+	novelty := strings.TrimSpace(opts.Novelty)
+	taboo := strings.TrimSpace(opts.Taboo)
+	hybrid := strings.TrimSpace(opts.Hybrid)
+
+	// Wild Mode Anti-Lego Gate: require both --novelty and --taboo on active wild routes.
+	if nb.IsWild() && !opts.Candidate {
+		if novelty == "" {
+			return nil, &GateError{
+				Code:    "WILD_NOVELTY_REQUIRED",
+				ItemID:  nb.FocusID,
+				Message: "癫狂探索门禁拦截（WILD）：禁止安全乐高拼装，立新物种必须通过 --novelty 写明剥掉 Attention/DeltaNet/AdamW 老名词后真正新造了什么动力学/计算机制",
+				Hint:    "示例：expnote route \"复数相位共振记忆场\" --novelty \"以阻尼耦合复数振子的相位差编码长期记忆，跨领域自然落入不同频段\" --taboo \"禁用静态实数权重与外层AdamW\" [--hybrid \"R1+R3\"]",
+			}
+		}
+		if taboo == "" {
+			return nil, &GateError{
+				Code:    "WILD_TABOO_REQUIRED",
+				ItemID:  nb.FocusID,
+				Message: "癫狂探索门禁拦截（WILD）：立新物种必须通过 --taboo 明确声明本次故意踩碎了哪条主流教条（如禁全局反传、禁外层优化器、禁softmax、禁固定宽度张量等）",
+				Hint:    "示例：expnote route \"...\" --novelty \"...\" --taboo \"彻底禁用外层AdamW优化器，由网络自指动力学直接改写权重\"",
+			}
+		}
+	}
 
 	// Tier-3 Guardrail: Paradigm-Shift Gate when >= MaxParadigmRoutes consecutive routes
 	// closed without achieving a genuine 1->10 breakthrough.
@@ -475,6 +585,9 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		EndToEnd:       e2e,
 		Ceiling:        ceiling,
 		Breaks:         breaks,
+		Novelty:        novelty,
+		Taboo:          taboo,
+		Hybrid:         hybrid,
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -518,11 +631,17 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续在其下派生子矛盾", parent.ID)
 	}
 	if root, used, capRuns, capped := nb.RouteCapExceeded(parent.ID); capped {
+		msg := fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续向下派生补丁雕花", root.ID, used, capRuns)
+		hint := fmt.Sprintf("请先封存为赛马基线或排除：expnote decide %s freeze --lesson \"成绩与架构天花板\"，然后提出结构机制根本不同的新路线同台赛马", root.ID)
+		if nb.IsWild() {
+			msg = fmt.Sprintf("癫狂闪电门禁拦截（WILD）：新物种 %s 已达 %d/%d 轮极速试错上限，禁止陷入局部打补丁", root.ID, used, capRuns)
+			hint = fmt.Sprintf("活了且有反常识奇异信号请 freeze 收进奇异标本库（expnote decide %s freeze --lesson \"生命体征与奇异信号\"），否则立刻 abandon 换更疯的新物种或做跨物种杂交", root.ID)
+		}
 		return nil, &GateError{
 			Code:    "ROUTE_CAP_REACHED",
 			ItemID:  root.ID,
-			Message: fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续向下派生补丁雕花", root.ID, used, capRuns),
-			Hint:    fmt.Sprintf("请先封存为赛马基线或排除：expnote decide %s freeze --lesson \"成绩与架构天花板\"，然后提出结构机制根本不同的新路线同台赛马", root.ID),
+			Message: msg,
+			Hint:    hint,
 		}
 	}
 	if root := nb.RootRouteOf(parent.ID); (root != nil && root.Probation) || parent.Probation {
@@ -711,7 +830,11 @@ func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
 }
 
 // IsBreakthroughRoute reports whether routeID qualifies for 1->10 exploit status.
+// In wild mode, routes never lock into 1->10 exploit; switch back to normal mode for SOTA showdowns.
 func (nb *Notebook) IsBreakthroughRoute(routeID string) bool {
+	if nb.IsWild() {
+		return false
+	}
 	r := nb.FindItem(routeID)
 	if r == nil || r.Kind != KindRoute {
 		return false
@@ -761,6 +884,9 @@ func (nb *Notebook) ResearchPhase() string {
 		if focus.Kind == KindRoute && nb.hasUnresolvedStalledFlaw(focus.ID) {
 			return PhaseReviewStall
 		}
+	}
+	if nb.IsWild() {
+		return PhaseWild
 	}
 	if len(nb.BreakthroughRoutes()) > 0 {
 		return PhaseExploit
@@ -900,6 +1026,9 @@ func (nb *Notebook) BudgetHints() []string {
 
 	// 1. Phase-level allocation posture.
 	switch phase {
+	case PhaseWild:
+		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！允许第一版总分暂输十年 SOTA，只验三条生命体征：①真活了(不NaN/不坍缩/loss真降) ②有反常识奇异信号 ③非换皮乐高。活且怪则 freeze 收进奇异标本库或用 --hybrid 跨物种暴力杂交，没活速杀！", nb.EffectiveMaxRouteRuns()))
+		hints = append(hints, "冷面证伪官(codex)在 WILD 模式下禁止因“总分暂输 SOTA”枪毙新物种，专门负责扒皮假创新/换皮乐高与查泄漏/NaN；孵出真异端标本后用 expnote mode normal 切回严审打榜。")
 	case PhaseExplore:
 		hints = append(hints, fmt.Sprintf("0->1 找范式期（尚无路线通过无卡顿 M/L 端到端验证）：单路线封顶 %d 轮，优先同台赛马比较结构本质不同的路线，到期 freeze 成基线换范式，禁止局部抠小数点雕花。", nb.Config.MaxRouteRuns))
 	case PhaseExploit:
@@ -909,7 +1038,11 @@ func (nb *Notebook) BudgetHints() []string {
 		}
 		hints = append(hints, fmt.Sprintf("1->10 突破放大期（端到端 M/L 级无卡顿过线：%s）：集中 70-80%% 预算打穿主路线，仅留小额 S 档防近视探针。", strings.Join(ids, "/")))
 	case PhaseReviewStall:
-		hints = append(hints, "撞墙复审期：严禁靠小补丁继续雕花旧架构；若路线已达预算封顶或天花板见底，请直接 freeze 为赛马基线或 abandon，拉出结构本质不同的新路线（优先参考下方 TEAM ALPHA）同台赛马。")
+		if nb.IsWild() {
+			hints = append(hints, "WILD 闪电复审：禁止在旧物种上抠补丁！活且有反常识信号立刻 freeze 收标本、无火花立刻 abandon，结合下方跨学科挑衅立更怪异的新物种或 --hybrid 暴力杂交。")
+		} else {
+			hints = append(hints, "撞墙复审期：严禁靠小补丁继续雕花旧架构；若路线已达预算封顶或天花板见底，请直接 freeze 为赛马基线或 abandon，拉出结构本质不同的新路线（优先参考下方 TEAM ALPHA）同台赛马。")
+		}
 	}
 
 	// 2. Opportunity-cost contrast: current focus is stalling/deep while an untested ★高潜力 route sits at 0 runs.
@@ -952,7 +1085,7 @@ afterSparkHint:
 			costs := nb.SubtreeCostCounts(r.ID)
 			if costs.L > 0 {
 				hints = append(hints, fmt.Sprintf("越级投入警示：%s 仍为「雏形·未接端到端」，但已消耗 %d 次 L 档重预算；请先补齐接回总目标路径再投重算力。", r.ID, costs.L))
-			} else if r.Tag == TagPotential || r.Status == StatusActive {
+			} else if !nb.IsWild() && (r.Tag == TagPotential || r.Status == StatusActive) {
 				hints = append(hints, fmt.Sprintf("雏形约束：%s 尚未明确端到端接回方式，现阶段只批 S 档原理探针，勿直接砸 L 档重预算。", r.ID))
 			}
 			break
@@ -986,11 +1119,17 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续记录实验", it.ID)
 	}
 	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+		msg := fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续在此路线上追加微调实验", root.ID, used, capRuns)
+		hint := fmt.Sprintf("已剥夺自批 continue 权；请先 expnote decide %s freeze --lesson \"成绩与架构天花板\" 封存为赛马基线（或 abandon），再立结构不同的新路线赛马", root.ID)
+		if nb.IsWild() {
+			msg = fmt.Sprintf("癫狂闪电门禁拦截（WILD）：新物种 %s 已达 %d/%d 轮极速试错上限，禁止继续微调", root.ID, used, capRuns)
+			hint = fmt.Sprintf("有反常识奇异信号请 expnote decide %s freeze --lesson \"生命体征与奇异信号\" 收进奇异标本库，否则立刻 abandon 换新物种或做 --hybrid 跨物种杂交", root.ID)
+		}
 		return nil, &GateError{
 			Code:    "ROUTE_CAP_REACHED",
 			ItemID:  root.ID,
-			Message: fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续在此路线上追加微调实验", root.ID, used, capRuns),
-			Hint:    fmt.Sprintf("已剥夺自批 continue 权；请先 expnote decide %s freeze --lesson \"成绩与架构天花板\" 封存为赛马基线（或 abandon），再立结构不同的新路线赛马", root.ID),
+			Message: msg,
+			Hint:    hint,
 		}
 	}
 	if it.ReviewRequired {
@@ -1018,7 +1157,9 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	}
 
 	var budgetWarning string
-	if cost == CostL {
+	if nb.IsWild() && (cost == CostM || cost == CostL) {
+		budgetWarning = fmt.Sprintf("WILD 算力提醒：癫狂求新模式提倡用 S 档 2 轮闪电验活与奇异信号，暂不必砸 %s 档重算力；孵出真标本后再切 expnote mode normal 跑多种子 M/L 正式对决", cost)
+	} else if cost == CostL {
 		root := nb.RootRouteOf(it.ID)
 		if it.Probation || (root != nil && root.Probation) {
 			budgetWarning = fmt.Sprintf("越级预算提醒：%s 处于复活试用期，建议先用 S 档验证跨路火花是否打破原死因，勿直接投入 L 档重预算", it.ID)
@@ -1101,11 +1242,15 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		}
 	}
 
-	// Enforce hard 0->1 route run cap immediately upon reaching MaxRouteRuns without a genuine breakthrough.
+	// Enforce hard route run cap immediately upon reaching EffectiveMaxRouteRuns without a genuine breakthrough.
 	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
 		if !it.ReviewRequired {
 			it.ReviewRequired = true
-			it.ReviewReason = fmt.Sprintf("路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续雕花与自批 continue，请 freeze 封存为基线或切换新架构路线", root.ID, used, capRuns)
+			if nb.IsWild() {
+				it.ReviewReason = fmt.Sprintf("WILD 闪电试错已达上限（%d/%d 轮）：活且有奇异信号请 freeze 收进奇异标本库，否则立刻 abandon 换更疯的新物种或做 --hybrid 杂交", used, capRuns)
+			} else {
+				it.ReviewReason = fmt.Sprintf("路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续雕花与自批 continue，请 freeze 封存为基线或切换新架构路线", root.ID, used, capRuns)
+			}
 		}
 		triggered = true
 	}
@@ -1431,10 +1576,14 @@ func (nb *Notebook) Alerts() []Alert {
 		}
 		if _, used, capRuns, capped := nb.RouteCapExceeded(r.ID); capped {
 			hasSevere = true
+			msg := fmt.Sprintf("路线 %s 已达 0->1 探索上限 %d/%d 轮且未通过无卡顿 M/L 突破，禁止继续雕花与 continue，请 freeze 封存为赛马基线或 abandon 换架构", r.ID, used, capRuns)
+			if nb.IsWild() {
+				msg = fmt.Sprintf("新物种 %s 已达 WILD 闪电试错上限 %d/%d 轮，请立即 freeze 收进奇异标本库或 abandon 换更疯的新物种/杂交", r.ID, used, capRuns)
+			}
 			alerts = append(alerts, Alert{
 				Code:    "ROUTE_CAP_REACHED",
 				ItemID:  r.ID,
-				Message: fmt.Sprintf("路线 %s 已达 0->1 探索上限 %d/%d 轮且未通过无卡顿 M/L 突破，禁止继续雕花与 continue，请 freeze 封存为赛马基线或 abandon 换架构", r.ID, used, capRuns),
+				Message: msg,
 			})
 		}
 	}

@@ -8,6 +8,7 @@ const (
 	DefaultMaxDepth          = 3
 	DefaultMaxStall          = 3
 	DefaultMaxRouteRuns      = 4
+	DefaultWildRouteRuns     = 2
 	DefaultMaxParadigmRoutes = 3
 	DefaultStalePotential    = 5
 	MaxContinueBudget        = 5
@@ -52,11 +53,18 @@ const (
 	CostL = "L" // Heavy / long-running / formal frozen evaluation
 )
 
+// Notebook exploration modes.
+const (
+	ModeNormal = "normal" // Standard disciplined showdown & SOTA verification
+	ModeWild   = "wild"   // Cross-disciplinary wild ideation: novelty + taboo gate, 2-run S-tier vital signs
+)
+
 // Research phases inferred objectively from notebook state.
 const (
-	PhaseExplore      = "0->1 找范式期"
-	PhaseExploit      = "1->10 突破放大期"
-	PhaseReviewStall  = "撞墙复审期"
+	PhaseExplore     = "0->1 找范式期"
+	PhaseWild        = "癫狂求新期 (WILD)"
+	PhaseExploit     = "1->10 突破放大期"
+	PhaseReviewStall = "撞墙复审期"
 )
 // Spark statuses (cross-route insight links).
 const (
@@ -79,6 +87,7 @@ type Config struct {
 	MaxDepth          int `json:"max_depth"`
 	MaxStall          int `json:"max_stall"`
 	MaxRouteRuns      int `json:"max_route_runs"`
+	WildRouteRuns     int `json:"wild_route_runs,omitempty"`
 	MaxParadigmRoutes int `json:"max_paradigm_routes"`
 	StalePotential    int `json:"stale_potential"`
 }
@@ -86,6 +95,7 @@ type Config struct {
 type Notebook struct {
 	Version       int             `json:"version"`
 	Goal          string          `json:"goal"`
+	Mode          string          `json:"mode,omitempty"`
 	Config        Config          `json:"config"`
 	FocusID       string          `json:"focus_id,omitempty"`
 	TotalRuns     int             `json:"total_runs"`
@@ -120,7 +130,10 @@ type Item struct {
 	EndToEnd       string    `json:"end_to_end,omitempty"` // For Route: how it connects back to the Goal (empty => prototype/incomplete)
 	Ceiling        string    `json:"ceiling,omitempty"`    // For Route: architectural ceiling check (what happens even at 100% polish)
 	Breaks         string    `json:"breaks,omitempty"`     // For paradigm-shift Route: which shared physical invariant from PremiseAudit it breaks
-	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline verdict
+	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented beyond existing blocks
+	Taboo          string    `json:"taboo,omitempty"`      // For wild Route: mainstream dogma intentionally broken
+	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
+	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline/specimen verdict
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
 	TagWhy         string    `json:"tag_why,omitempty"`

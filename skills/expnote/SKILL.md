@@ -1,0 +1,62 @@
+---
+name: expnote
+description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔记本（`.expnote.json`）：按 `Goal -> Route -> Flaw -> Lesson` 梳理技术路线、暴露的核心矛盾与排除死因，执行补丁深度与卡死轻门禁、按 `S/M/L` 成本与阶段引导科研预算分配（Meta Method），以及跨路线火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、项目目录存在 `.expnote.json`、需要抬头看全局路线或合理分配实验预算、或用户提到 `expnote` /「实验总览器」/「科研笔记」时使用。普通单次功能开发与常规代码修复不触发。
+---
+
+# expnote：科研路线总览与预算引导
+
+`expnote` 是放在实验旁边的轻量 Go CLI（`~/.local/bin/expnote`，数据保存在项目根目录 `.expnote.json`，向上自动查找）。它不介入训练脚本执行，通过一屏路线总览、轻门禁与预算提示对抗局部上下文的近因偏置。
+
+## 1. 核心心智模型：`Goal -> Route -> Flaw -> Lesson`
+
+- **Goal**：北极星总目标与核心检验标准。
+- **Route (`R1`, `R2`...)**：直接冲着 Goal 去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回 Goal `--e2e`；未填 `--e2e` 自动标为 `雏形·未接端到端`）。
+- **Flaw (`F1`, `F2`...)**：路线暴露的核心矛盾，或攻关该矛盾时引出的下层子矛盾（补丁链）。
+- **Lesson**：路线修不通被 `abandon` 排除时必填 `--lesson`，永久展示在 `[EXCLUDED ROUTES & LESSONS]`（默认折叠其历史子矛盾，`--all` 可展开），防止重复踩坑。
+
+## 2. 每轮标准节奏
+
+1. **开工前先抬头看路**：运行 `expnote`，一眼扫清 `phase`、`[YOU ARE HERE]`、`[EXCLUDED ROUTES & LESSONS]`、`[ROUTES]`、`[HIGHLIGHTS]`、`[ALERTS]` 与 `[BUDGET HINT]`。
+2. **按 Meta Method 选下一刀实验**：
+   - **随阶段翻转配比**：
+     - `0->1 找范式期`（尚无路线在端到端见效）：~80% 预算做 `S` 档廉价杀手测试快速证伪，慎投 `M/L`。
+     - `1->10 突破放大期`（已有路线在端到端见正信号）：70–80% 预算集中打穿主路线，留小额 `S` 档防近视探针。
+     - `撞墙复审期`（当前分支卡顿或深度 ≥2）：冻结当前分支 `M/L` 重预算，先用 `S` 档做决定性检验或给 `0投入` 的 `★高潜力` 路线验货。
+   - **Kill Cheap First**：优先验证「致命程度 / 验证成本」最高的命门前提。
+   - **三档解锁禁越级**：`S`（快探针/反例）→ `M`（中等开发对照）→ `L`（长程/正式卷，须已过 `S/M` 且已接回端到端）。
+3. **跑完立刻如实记账**：运行 `expnote log <R#|F#> "做了什么与结果" --effect support|refute|inconclusive --cost S|M|L [--resolve]`。
+   - 普通 `--effect support` 不释放矛盾深度；只有证据足够确认矛盾已解决时才加 `--resolve`。
+   - 记完自动回显最新总览与预算提示。
+4. **触线返回退出码 `2` 时必须显式表态**：
+   - 补丁深度达上限（默认 `3`）、同节点连续无进展达上限（默认 `3`）、或红灯期另起活跃路线未写 `--solves` 时，命令返回退出码 `2` 并打印总览。
+   - 必须通过 `expnote decide` 选择明确出口：`continue`（小步续期 1..5 轮 + `--stop-if` 止损条件）/ `switch`（切备选路线）/ `backtrack`（退回上层）/ `abandon`（写 `--lesson` 沉淀死因排除）。
+
+## 3. 跨路线火花与防假火花复活
+
+- **随手接住灵感（不打断主线）**：在 `R6/F9` 发现某结论可能破除已排除路线 `R3` 的死因时，执行 `expnote spark R3 --from F9 "原因"`（或在 `log` 时附 `--sparks R3`）。总览会在 `R3` 死因下点亮 `💡 跨路火花`。
+- **凭新证据进入试用期复活**：`expnote decide R3 revive --from F9 --reason "..."`（默认只批 `1` 轮 `S` 档试用预算，最多 `2` 轮）。
+  - **试用期内禁止向下派生新 `flaw`**，只允许直接验证是否打破原死因。
+  - 验证有效（`log R3 --effect support`）自动转正，火花标为 `verified`。
+  - 假火花失败（`refute` / `inconclusive`）立刻触发红灯要求 `abandon`，火花自动标为 `disproved` 熄灯留疤，且**永久拦截用同一来源 `--from F9` 二次复活**。
+  - 未复活前已证伪的误判火花可用 `expnote spark R3 --from F9 --dismiss "原因"` 熄灭。
+
+## 4. 命令速查
+
+```bash
+expnote                                   # 一屏路线总览（默认折叠已排除路线子树）
+expnote status [--check] [--all]          # --all 展开历史矛盾；--check 遇严重告警返回 2
+expnote init "研究总目标" [--max-depth 3] [--max-stall 3]
+expnote route "路线构想" [--solves "绕开什么"] [--e2e "如何接回目标"] [--tag potential|interesting --why "..."] [--candidate]
+expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--no-focus]
+expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--sparks <目标ID>] [--resolve] [--quiet]
+expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
+expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
+expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
+expnote show <R#|F#>                      # 查看单节点完整实验、火花与决策历史
+```
+
+## 5. 协作约定
+
+- 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁。
+- `.expnote.json` 建议写入 `.git/info/exclude`，避免污染项目 `git status`。
+- 多 Agent 同仓协作时，按交接轮流更新 `.expnote.json`，不要并发抢写。

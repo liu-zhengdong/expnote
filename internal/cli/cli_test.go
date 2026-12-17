@@ -116,3 +116,42 @@ func TestCLIEndToEndWorkflowAndGates(t *testing.T) {
 		t.Fatalf("expected --check ExitOK after pivoting to H2, got %d (out=%s err=%s)", code, out, errOut)
 	}
 }
+
+func TestClosedBranchCollapsedByDefaultAndExpandedWithAll(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+
+	runCLI(t, file, "init", "验证折叠逻辑")
+	runCLI(t, file, "add", "主线A")
+	runCLI(t, file, "add", "子前提A1", "--under", "H1")
+	runCLI(t, file, "add", "子前提A2", "--under", "P1")
+	runCLI(t, file, "add", "主线B(无子前提)")
+	runCLI(t, file, "decide", "H1", "close", "--reason", "已证伪收口")
+	runCLI(t, file, "decide", "H2", "close", "--reason", "直接关闭")
+
+	// Default overview collapses H1's 2 descendants and omits redundant count on H2.
+	code, out, errOut := runCLI(t, file)
+	if code != ExitOK {
+		t.Fatalf("default status failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "含2个子前提已折叠") {
+		t.Fatalf("expected collapsed summary for H1, got:\n%s", out)
+	}
+	if strings.Contains(out, "子前提A1") || strings.Contains(out, "子前提A2") {
+		t.Fatalf("expected closed descendants to be hidden by default, got:\n%s", out)
+	}
+	if strings.Contains(out, "含0个子前提") {
+		t.Fatalf("unexpected zero-descendant collapse text, got:\n%s", out)
+	}
+
+	// `--all` expands closed descendants.
+	code, out, errOut = runCLI(t, file, "status", "--all")
+	if code != ExitOK {
+		t.Fatalf("status --all failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "子前提A1") || !strings.Contains(out, "子前提A2") {
+		t.Fatalf("expected --all to expand closed descendants, got:\n%s", out)
+	}
+	if strings.Contains(out, "已折叠") {
+		t.Fatalf("expected no collapsed marker under --all, got:\n%s", out)
+	}
+}

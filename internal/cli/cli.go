@@ -190,8 +190,9 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "存在严重门禁告警时返回退出码 2")
+	all := fs.Bool("all", false, "展开已关闭分支的子前提")
 
-	ordered := reorderArgs(args, map[string]bool{"check": true, "h": true, "help": true}, nil)
+	ordered := reorderArgs(args, map[string]bool{"check": true, "all": true, "h": true, "help": true}, nil)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
@@ -202,7 +203,7 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	_ = path
-	RenderOverview(stdout, nb)
+	RenderOverviewWithOptions(stdout, nb, RenderOptions{ExpandClosed: *all})
 	if *check {
 		for _, a := range nb.Alerts() {
 			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" {
@@ -468,7 +469,7 @@ func printHelp(w io.Writer) {
   expnote [--file path]                     查看全局实验总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
           [--max-depth 3] [--max-stall 3] [--stale-potential 5] [--force]
-  expnote status [--check]                  查看一屏总览（--check 遇严重告警返回退出码 2）
+  expnote status [--check] [--all]          查看一屏总览（默认折叠已关闭分支；--all 展开，--check 遇严重告警返回退出码 2）
   expnote add "假设内容"                    添加顶层假设或下层必要前提
           [--under <ID>] [--revises <ID>]
           [--tag potential|interesting --why "..."] [--impact "..."] [--no-focus]

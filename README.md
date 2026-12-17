@@ -41,8 +41,9 @@ expnote decide P3 pivot --to H2 --reason "先花 10 分钟跑廉价数据配比�
 expnote decide P3 backtrack --to P1 --reason "退回上层直接换归一化"
 expnote decide P3 close --reason "排除算子数值问题"
 
-# 6. 随时一屏总览 / 查看单节点详情
+# 6. 随时一屏总览（默认折叠已关闭分支子树，--all 可展开） / 查看单节点详情
 expnote
+expnote status --all
 expnote status --check
 expnote show P3
 ```

@@ -123,6 +123,19 @@ func (nb *Notebook) SubtreeRunCount(nodeID string) int {
 	return total
 }
 
+// SubtreeDescendantCount returns the total number of descendants under nodeID.
+func (nb *Notebook) SubtreeDescendantCount(nodeID string) int {
+	n := nb.FindNode(nodeID)
+	if n == nil {
+		return 0
+	}
+	total := 0
+	for _, ch := range nb.ChildrenOf(n.ID) {
+		total += 1 + nb.SubtreeDescendantCount(ch.ID)
+	}
+	return total
+}
+
 // SubtreeMaxUnresolvedDepth returns the maximum unresolved prerequisite depth
 // among active/paused descendants of nodeID.
 func (nb *Notebook) SubtreeMaxUnresolvedDepth(nodeID string) int {

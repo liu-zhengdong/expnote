@@ -8,8 +8,18 @@ import (
 	"github.com/liuzhengdong/expnote/internal/store"
 )
 
+// RenderOptions controls overview rendering behavior.
+type RenderOptions struct {
+	ExpandClosed bool // when false (default), descendants of closed branches are collapsed
+}
+
 // RenderOverview writes a compact, single-screen overview of the research notebook.
 func RenderOverview(w io.Writer, nb *store.Notebook) {
+	RenderOverviewWithOptions(w, nb, RenderOptions{})
+}
+
+// RenderOverviewWithOptions writes the overview with explicit display options.
+func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptions) {
 	fmt.Fprintf(w, "[GOAL] %s\n", nb.Goal)
 	fmt.Fprintf(w, "  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d\n",
 		nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall)
@@ -40,7 +50,7 @@ func RenderOverview(w io.Writer, nb *store.Notebook) {
 		fmt.Fprintf(w, "  (暂无假设，可用 expnote add \"假设内容\" 添加)\n")
 	} else {
 		for _, root := range roots {
-			renderNodeTree(w, nb, root, "", true, true)
+			renderNodeTree(w, nb, root, "", true, true, opts)
 		}
 	}
 
@@ -81,7 +91,7 @@ func RenderOverview(w io.Writer, nb *store.Notebook) {
 	}
 }
 
-func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix string, isLast bool, isRoot bool) {
+func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix string, isLast bool, isRoot bool, opts RenderOptions) {
 	branch := "  "
 	childPrefix := "  "
 	if !isRoot {
@@ -107,6 +117,9 @@ func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix strin
 		focusMark = " <- 当前"
 	}
 
+	descendants := nb.SubtreeDescendantCount(n.ID)
+	collapsed := n.Status == store.StatusClosed && !opts.ExpandClosed && descendants > 0
+
 	var meta []string
 	meta = append(meta, statusLabel(n))
 	if isRoot {
@@ -116,7 +129,7 @@ func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix strin
 		} else {
 			meta = append(meta, fmt.Sprintf("%d runs", len(n.Runs)))
 		}
-		if d := nb.SubtreeMaxUnresolvedDepth(n.ID); d > 0 {
+		if d := nb.SubtreeMaxUnresolvedDepth(n.ID); d > 0 && n.Status != store.StatusClosed {
 			meta = append(meta, fmt.Sprintf("未解前提深度%d", d))
 		}
 	} else {
@@ -124,6 +137,9 @@ func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix strin
 		if n.Status == store.StatusActive || n.Status == store.StatusPaused {
 			meta = append(meta, fmt.Sprintf("深度%d", nb.UnresolvedDepth(n.ID)))
 		}
+	}
+	if collapsed {
+		meta = append(meta, fmt.Sprintf("含%d个子前提已折叠", descendants))
 	}
 	if n.StallCount > 0 && n.Status != store.StatusClosed && n.Status != store.StatusVerified {
 		meta = append(meta, fmt.Sprintf("连续无进展%d", n.StallCount))
@@ -135,9 +151,13 @@ func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix strin
 	fmt.Fprintf(w, "%s%s %s%s  [%s]%s\n",
 		branch, n.ID, n.Title, tagMark, strings.Join(meta, " | "), focusMark)
 
+	if collapsed {
+		return
+	}
+
 	children := nb.ChildrenOf(n.ID)
 	for i, ch := range children {
-		renderNodeTree(w, nb, ch, childPrefix, i == len(children)-1, false)
+		renderNodeTree(w, nb, ch, childPrefix, i == len(children)-1, false, opts)
 	}
 }
 

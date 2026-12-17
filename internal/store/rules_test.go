@@ -80,7 +80,10 @@ func TestFlawDepthGateAndResolveRelease(t *testing.T) {
 }
 
 func TestDirectRouteRunsDoNotIncreaseDepth(t *testing.T) {
-	nb := mustNotebook(t)
+	nb, err := NewNotebook(InitOptions{Goal: "验证并列跑数不加深深度", MaxRouteRuns: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r1, _ := nb.AddRoute(AddRouteOptions{Title: "端到端在线学习器", EndToEnd: "直接跑 1->100 世界迁移曲线"})
 
 	for i := 0; i < 10; i++ {
@@ -101,7 +104,10 @@ func TestDirectRouteRunsDoNotIncreaseDepth(t *testing.T) {
 }
 
 func TestStallGateAndContinueBudgetLifecycle(t *testing.T) {
-	nb := mustNotebook(t)
+	nb, err := NewNotebook(InitOptions{Goal: "验证连败门禁与续期预算", MaxRouteRuns: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r1, _ := nb.AddRoute(AddRouteOptions{Title: "固定二阶统计路线", EndToEnd: "跨族迁移曲线"})
 	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "撤掉人工分块后跨族零提速", UnderID: r1.ID})
 
@@ -257,7 +263,10 @@ func TestResolvePathWalksUpward(t *testing.T) {
 }
 
 func TestBudgetPhaseCostAggregationAndHints(t *testing.T) {
-	nb := mustNotebook(t)
+	nb, err := NewNotebook(InitOptions{Goal: "验证预算阶段切换", MaxRouteRuns: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if p := nb.ResearchPhase(); p != PhaseExplore {
 		t.Fatalf("expected initial phase %q, got %q", PhaseExplore, p)
 	}
@@ -433,5 +442,66 @@ func TestSparkProbationReviveFalseAndTrueFlows(t *testing.T) {
 	// After graduation, adding a new flaw under R1 is allowed again.
 	if _, err := nb.AddFlaw(AddFlawOptions{Title: "后续收敛速度优化", UnderID: r1.ID}); err != nil {
 		t.Fatalf("expected AddFlaw allowed after graduating probation, got: %v", err)
+	}
+}
+
+func TestRouteCapBlocksContinueAndAllowsFreezeToBaseline(t *testing.T) {
+	nb := mustNotebook(t) // default MaxRouteRuns = 4
+	r1, _ := nb.AddRoute(AddRouteOptions{
+		Title:    "冻结主干 + 聚类 LoRA 专家库",
+		EndToEnd: "12域真实代码流",
+		Ceiling:  "隔离防遗忘很强，但无跨领域表示压缩",
+	})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "陌生非代码域路由串扰", UnderID: r1.ID})
+
+	// Run 3 S-tier runs on F1/R1 (under cap 4).
+	for i := 1; i <= 3; i++ {
+		res, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "微调路由器", Effect: EffectSupport, Cost: "S"})
+		if err != nil || res.TriggeredReview {
+			t.Fatalf("run %d unexpected: err=%v triggered=%v", i, err, res.TriggeredReview)
+		}
+	}
+
+	// 4th run hits MaxRouteRuns=4 -> triggers review immediately even on S-tier support!
+	res4, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "第4轮微调", Effect: EffectSupport, Cost: "S"})
+	if err != nil || !res4.TriggeredReview {
+		t.Fatalf("expected 4th run to hit route cap and trigger review, err=%v triggered=%v", err, res4.TriggeredReview)
+	}
+
+	// Self-approving continue is stripped once route cap is reached!
+	var gateErr *GateError
+	if _, err := nb.Decide(DecideOptions{
+		ItemID: f1.ID,
+		Action: DecisionContinue,
+		Budget: 2,
+		StopIf: "再修0.005 nats",
+		Reason: "只差一点点",
+	}); !errors.As(err, &gateErr) || gateErr.Code != "ROUTE_CAP_NO_CONTINUE" {
+		t.Fatalf("expected ROUTE_CAP_NO_CONTINUE gate error, got: %v", err)
+	}
+
+	// Further log or flaw on R1 is also blocked by ROUTE_CAP_REACHED.
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "第5轮雕花", Effect: EffectSupport, Cost: "S"}); !errors.As(err, &gateErr) || gateErr.Code != "ROUTE_CAP_REACHED" {
+		t.Fatalf("expected ROUTE_CAP_REACHED on log, got: %v", err)
+	}
+	if _, err := nb.AddFlaw(AddFlawOptions{Title: "新补丁", UnderID: r1.ID}); !errors.As(err, &gateErr) || gateErr.Code != "ROUTE_CAP_REACHED" {
+		t.Fatalf("expected ROUTE_CAP_REACHED on flaw, got: %v", err)
+	}
+
+	// Freezing R1 as showdown baseline succeeds and clears focus/alerts.
+	if _, err := nb.Decide(DecideOptions{
+		ItemID: r1.ID,
+		Action: DecisionFreeze,
+		Lesson: "已见12域记忆+0.29/遗忘0.06，但本质是隔离LoRA文件夹，陌生非代码域退化，封存为赛马基线",
+	}); err != nil {
+		t.Fatalf("freeze R1 failed: %v", err)
+	}
+	if r1.Status != StatusBaseline || nb.FocusID != "" {
+		t.Fatalf("expected R1 status=baseline and cleared focus, got status=%s focus=%q", r1.Status, nb.FocusID)
+	}
+	for _, a := range nb.Alerts() {
+		if a.Code == "ROUTE_CAP_REACHED" || a.Code == "REVIEW_REQUIRED" {
+			t.Fatalf("frozen baseline should not trigger severe alerts, got: %+v", a)
+		}
 	}
 }

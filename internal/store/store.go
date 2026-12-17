@@ -92,6 +92,9 @@ func normalizeNotebook(nb *Notebook) {
 	if nb.Config.MaxStall <= 0 {
 		nb.Config.MaxStall = DefaultMaxStall
 	}
+	if nb.Config.MaxRouteRuns <= 0 {
+		nb.Config.MaxRouteRuns = DefaultMaxRouteRuns
+	}
 	if nb.Config.StalePotential <= 0 {
 		nb.Config.StalePotential = DefaultStalePotential
 	}

@@ -248,3 +248,37 @@ VALUES
 		t.Fatalf("expected [TEAM ALPHA] hidden during 1->10 exploit phase, got:\n%s", stOut)
 	}
 }
+
+func TestCLIRouteCapFreezeBaselineShowdown(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+	t.Setenv("EXPNOTE_COMMONS_DB", "off")
+
+	runCLI(t, file, "init", "验证单路线硬封顶与赛马基线", "--max-route-runs", "2")
+	runCLI(t, file, "route", "隔离LoRA路由路线", "--e2e", "12域代码流", "--ceiling", "隔离防遗忘但无跨领域表示压缩")
+	runCLI(t, file, "flaw", "非代码域串扰", "--under", "R1")
+
+	// Run 1 OK, Run 2 hits cap 2/2 -> ExitGate(2)
+	code, _, _ := runCLI(t, file, "log", "R1", "首轮验货", "--effect", "support", "--cost", "S")
+	if code != ExitOK {
+		t.Fatalf("run 1 expected ExitOK, got %d", code)
+	}
+	code, _, _ = runCLI(t, file, "log", "F1", "微调0.005 nats", "--effect", "support", "--cost", "S")
+	if code != ExitGate {
+		t.Fatalf("run 2 hitting max-route-runs=2 expected ExitGate(2), got %d", code)
+	}
+
+	// Self-continue blocked with ExitGate(2)
+	code, _, errOut := runCLI(t, file, "decide", "R1", "continue", "--budget", "2", "--stop-if", "s", "--reason", "再抠一下小数点")
+	if code != ExitGate || !strings.Contains(errOut, "已剥夺自批 continue 续命权") {
+		t.Fatalf("expected ROUTE_CAP_NO_CONTINUE ExitGate(2), got %d (%s)", code, errOut)
+	}
+
+	// Freeze R1 -> moves to [BASELINES (赛马对照基线)] with collapsed flaw
+	code, out, errOut := runCLI(t, file, "decide", "R1", "freeze", "--lesson", "12域记忆+0.29但属隔离LoRA天花板，封存为赛马基线")
+	if code != ExitOK {
+		t.Fatalf("freeze R1 failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "[BASELINES (赛马对照基线)]") || !strings.Contains(out, "含1个矛盾已折叠") || !strings.Contains(out, "战绩/天花板:") {
+		t.Fatalf("expected frozen baseline section in overview:\n%s", out)
+	}
+}

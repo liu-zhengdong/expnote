@@ -10,6 +10,7 @@ type InitOptions struct {
 	Goal           string
 	MaxDepth       int
 	MaxStall       int
+	MaxRouteRuns   int
 	StalePotential int
 }
 
@@ -26,6 +27,10 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 	if maxStall <= 0 {
 		maxStall = DefaultMaxStall
 	}
+	maxRouteRuns := opts.MaxRouteRuns
+	if maxRouteRuns <= 0 {
+		maxRouteRuns = DefaultMaxRouteRuns
+	}
 	stalePotential := opts.StalePotential
 	if stalePotential <= 0 {
 		stalePotential = DefaultStalePotential
@@ -37,6 +42,7 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 		Config: Config{
 			MaxDepth:       maxDepth,
 			MaxStall:       maxStall,
+			MaxRouteRuns:   maxRouteRuns,
 			StalePotential: stalePotential,
 		},
 		Items:     []*Item{},
@@ -207,11 +213,45 @@ func (nb *Notebook) IsEffectivelyAbandoned(itemID string) bool {
 	return false
 }
 
+// IsEffectivelyClosed reports whether itemID or any ancestor is abandoned or frozen as a baseline.
+func (nb *Notebook) IsEffectivelyClosed(itemID string) bool {
+	visited := make(map[string]bool)
+	cur := nb.FindItem(itemID)
+	for cur != nil && !visited[cur.ID] {
+		visited[cur.ID] = true
+		if cur.Status == StatusAbandoned || cur.Status == StatusBaseline {
+			return true
+		}
+		if cur.ParentID == "" {
+			break
+		}
+		cur = nb.FindItem(cur.ParentID)
+	}
+	return false
+}
+
+// RouteCapExceeded checks whether itemID's enclosing route has hit the 0->1 run cap
+// without achieving a genuine 1->10 breakthrough (and is not in revive probation).
+func (nb *Notebook) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
+	if nb.Config.MaxRouteRuns <= 0 {
+		return nil, 0, 0, false
+	}
+	root := nb.RootRouteOf(itemID)
+	if root == nil || root.Status == StatusAbandoned || root.Status == StatusBaseline || root.Status == StatusResolved || root.Probation {
+		return nil, 0, 0, false
+	}
+	if nb.IsBreakthroughRoute(root.ID) {
+		return root, nb.SubtreeRunCount(root.ID), nb.Config.MaxRouteRuns, false
+	}
+	used := nb.SubtreeRunCount(root.ID)
+	return root, used, nb.Config.MaxRouteRuns, used >= nb.Config.MaxRouteRuns
+}
+
 // BlockedItems returns all live items currently requiring an explicit decision.
 func (nb *Notebook) BlockedItems() []*Item {
 	var out []*Item
 	for _, it := range nb.Items {
-		if it.ReviewRequired && !nb.IsEffectivelyAbandoned(it.ID) {
+		if it.ReviewRequired && !nb.IsEffectivelyClosed(it.ID) {
 			out = append(out, it)
 		}
 	}
@@ -250,6 +290,7 @@ type AddRouteOptions struct {
 	Title     string
 	Solves    string // What flaw/dead-end of prior routes this route aims to avoid
 	EndToEnd  string // How this route connects back to the Goal (optional; empty marks it as prototype)
+	Ceiling   string // Architectural ceiling check: what it achieves even if polished to 100%
 	Tag       string
 	TagWhy    string
 	Candidate bool // When true, register as candidate route without taking focus
@@ -270,17 +311,20 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 
 	solves := strings.TrimSpace(opts.Solves)
 	e2e := strings.TrimSpace(opts.EndToEnd)
+	ceiling := strings.TrimSpace(opts.Ceiling)
 
-	// Guardrail against escaping a blocked/max-depth flaw chain by simply renaming a new route:
-	// when a branch is blocked or at max depth, opening a new active route requires stating what flaw it solves.
+	// Guardrail against escaping a blocked/max-depth/capped route by simply renaming a new route:
+	// when a branch is blocked, at max depth, or hit its route run cap, opening a new active route
+	// requires stating via --solves what structural flaw/ceiling it bypasses.
 	blocked := nb.BlockedItems()
-	focusAtMaxDepth := false
+	focusStrained := false
 	if focus := nb.FindItem(nb.FocusID); focus != nil && focus.Status == StatusActive {
-		if nb.UnresolvedFlawDepth(focus.ID) >= nb.Config.MaxDepth {
-			focusAtMaxDepth = true
+		_, _, _, capped := nb.RouteCapExceeded(focus.ID)
+		if nb.UnresolvedFlawDepth(focus.ID) >= nb.Config.MaxDepth || capped {
+			focusStrained = true
 		}
 	}
-	if !opts.Candidate && (len(blocked) > 0 || focusAtMaxDepth) && solves == "" {
+	if !opts.Candidate && (len(blocked) > 0 || focusStrained) && solves == "" {
 		trigger := nb.FocusID
 		if len(blocked) > 0 {
 			trigger = blocked[0].ID
@@ -288,8 +332,8 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		return nil, &GateError{
 			Code:    "SOLVES_REQUIRED",
 			ItemID:  trigger,
-			Message: fmt.Sprintf("门禁拦截：当前存在待表态/满深度攻关分支（%s），直接另开新路线必须通过 --solves 说明它如何绕开当前矛盾", trigger),
-			Hint:    "示例：expnote route \"新路线\" --solves \"绕开 R2 固定二阶统计吃不下未知结构的死结\" --e2e \"...\"",
+			Message: fmt.Sprintf("门禁拦截：当前存在待表态/满深度/触顶路线（%s），另开新活跃路线必须通过 --solves 说明它在结构机制上如何绕开旧路线死结或天花板", trigger),
+			Hint:    "示例：expnote route \"新架构范式\" --solves \"绕开旧路线孤立LoRA槽无跨领域表示压缩的天花板\" --e2e \"...\" --ceiling \"...\"",
 		}
 	}
 
@@ -306,6 +350,7 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		OriginID:       nb.FocusID,
 		Solves:         solves,
 		EndToEnd:       e2e,
+		Ceiling:        ceiling,
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -345,8 +390,16 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 	if parent == nil {
 		return nil, fmt.Errorf("未找到所属路线或上层矛盾 %q（请通过 --under R#|F# 指定）", opts.UnderID)
 	}
-	if nb.IsEffectivelyAbandoned(parent.ID) {
-		return nil, fmt.Errorf("%s 所属路线或节点已排除/放弃，不能继续在其下派生子矛盾", parent.ID)
+	if nb.IsEffectivelyClosed(parent.ID) {
+		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续在其下派生子矛盾", parent.ID)
+	}
+	if root, used, capRuns, capped := nb.RouteCapExceeded(parent.ID); capped {
+		return nil, &GateError{
+			Code:    "ROUTE_CAP_REACHED",
+			ItemID:  root.ID,
+			Message: fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续向下派生补丁雕花", root.ID, used, capRuns),
+			Hint:    fmt.Sprintf("请先封存为赛马基线或排除：expnote decide %s freeze --lesson \"成绩与架构天花板\"，然后提出结构机制根本不同的新路线同台赛马", root.ID),
+		}
 	}
 	if root := nb.RootRouteOf(parent.ID); (root != nil && root.Probation) || parent.Probation {
 		probID := parent.ID
@@ -533,6 +586,28 @@ func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
 	return false
 }
 
+// IsBreakthroughRoute reports whether routeID qualifies for 1->10 exploit status.
+func (nb *Notebook) IsBreakthroughRoute(routeID string) bool {
+	r := nb.FindItem(routeID)
+	if r == nil || r.Kind != KindRoute {
+		return false
+	}
+	if r.Status == StatusAbandoned || r.Status == StatusBaseline || r.ReviewRequired || r.Probation {
+		return false
+	}
+	if nb.hasUnresolvedStalledFlaw(r.ID) {
+		return false
+	}
+	if r.Status == StatusResolved {
+		return true
+	}
+	if len(r.Runs) == 0 {
+		return false
+	}
+	latest := r.Runs[len(r.Runs)-1]
+	return latest.Effect == EffectSupport && (latest.EffectiveCost() == CostM || latest.EffectiveCost() == CostL)
+}
+
 // BreakthroughRoutes returns live routes that genuinely earned 1->10 exploit status:
 //  1. Resolved directly, OR latest direct end-to-end run is EffectSupport at M/L tier
 //     (an S-tier probe alone does not unlock 1->10 exploit);
@@ -540,21 +615,7 @@ func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
 func (nb *Notebook) BreakthroughRoutes() []*Item {
 	var out []*Item
 	for _, r := range nb.Routes() {
-		if r.Status == StatusAbandoned || r.ReviewRequired || r.Probation {
-			continue
-		}
-		if nb.hasUnresolvedStalledFlaw(r.ID) {
-			continue
-		}
-		if r.Status == StatusResolved {
-			out = append(out, r)
-			continue
-		}
-		if len(r.Runs) == 0 {
-			continue
-		}
-		latest := r.Runs[len(r.Runs)-1]
-		if latest.Effect == EffectSupport && (latest.EffectiveCost() == CostM || latest.EffectiveCost() == CostL) {
+		if nb.IsBreakthroughRoute(r.ID) {
 			out = append(out, r)
 		}
 	}
@@ -566,7 +627,10 @@ func (nb *Notebook) ResearchPhase() string {
 	if len(nb.BlockedItems()) > 0 {
 		return PhaseReviewStall
 	}
-	if focus := nb.FindItem(nb.FocusID); focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) {
+	if focus := nb.FindItem(nb.FocusID); focus != nil && !nb.IsEffectivelyClosed(focus.ID) {
+		if _, _, _, capped := nb.RouteCapExceeded(focus.ID); capped {
+			return PhaseReviewStall
+		}
 		if nb.UnresolvedFlawDepth(focus.ID) >= 2 || focus.StallCount >= 2 {
 			return PhaseReviewStall
 		}
@@ -700,15 +764,15 @@ func (nb *Notebook) BudgetHints() []string {
 	// 1. Phase-level allocation posture.
 	switch phase {
 	case PhaseExplore:
-		hints = append(hints, "0->1 找范式期（尚无路线在端到端见效）：优先把 ~80% 预算用于 S 档廉价杀手测试快速证伪，未过探针前慎投 M/L 重预算。")
+		hints = append(hints, fmt.Sprintf("0->1 找范式期（尚无路线通过无卡顿 M/L 端到端验证）：单路线封顶 %d 轮，优先同台赛马比较结构本质不同的路线，到期 freeze 成基线换范式，禁止局部抠小数点雕花。", nb.Config.MaxRouteRuns))
 	case PhaseExploit:
 		ids := make([]string, 0, len(breakthroughs))
 		for _, r := range breakthroughs {
 			ids = append(ids, r.ID)
 		}
-		hints = append(hints, fmt.Sprintf("1->10 突破放大期（端到端已有正信号：%s）：集中 70-80%% 预算打穿主路线，仅留小额 S 档防近视探针。", strings.Join(ids, "/")))
+		hints = append(hints, fmt.Sprintf("1->10 突破放大期（端到端 M/L 级无卡顿过线：%s）：集中 70-80%% 预算打穿主路线，仅留小额 S 档防近视探针。", strings.Join(ids, "/")))
 	case PhaseReviewStall:
-		hints = append(hints, "撞墙复审期：冻结当前分支的 M/L 重预算，先用 S 档做决定性检验或给高潜力备选验货，再决定继续还是换路。")
+		hints = append(hints, "撞墙复审期：严禁靠小补丁继续雕花旧架构；若路线已达预算封顶或天花板见底，请直接 freeze 为赛马基线或 abandon，拉出结构本质不同的新路线（优先参考下方 TEAM ALPHA）同台赛马。")
 	}
 
 	// 2. Opportunity-cost contrast: current focus is stalling/deep while an untested ★高潜力 route sits at 0 runs.
@@ -781,8 +845,16 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	if it == nil {
 		return nil, fmt.Errorf("未找到路线或矛盾 %q", opts.ItemID)
 	}
-	if nb.IsEffectivelyAbandoned(it.ID) {
-		return nil, fmt.Errorf("%s 所属路线或节点已排除/放弃，不能继续记录实验", it.ID)
+	if nb.IsEffectivelyClosed(it.ID) {
+		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续记录实验", it.ID)
+	}
+	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+		return nil, &GateError{
+			Code:    "ROUTE_CAP_REACHED",
+			ItemID:  root.ID,
+			Message: fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续在此路线上追加微调实验", root.ID, used, capRuns),
+			Hint:    fmt.Sprintf("已剥夺自批 continue 权；请先 expnote decide %s freeze --lesson \"成绩与架构天花板\" 封存为赛马基线（或 abandon），再立结构不同的新路线赛马", root.ID),
+		}
 	}
 	if it.ReviewRequired {
 		return nil, &GateError{
@@ -892,6 +964,15 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		}
 	}
 
+	// Enforce hard 0->1 route run cap immediately upon reaching MaxRouteRuns without a genuine breakthrough.
+	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+		if !it.ReviewRequired {
+			it.ReviewRequired = true
+			it.ReviewReason = fmt.Sprintf("路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续雕花与自批 continue，请 freeze 封存为基线或切换新架构路线", root.ID, used, capRuns)
+		}
+		triggered = true
+	}
+
 	return &LogResult{
 		Item:            it,
 		Run:             run,
@@ -942,12 +1023,15 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 	action := normalizeDecisionAction(opts.Action)
 	reason := strings.TrimSpace(opts.Reason)
 	lesson := strings.TrimSpace(opts.Lesson)
-	if action == DecisionAbandon {
-		// For abandon, --lesson is required; --reason defaults to --lesson if omitted.
+	if action == DecisionAbandon || action == DecisionFreeze {
+		// For abandon/freeze, --lesson is required; --reason defaults to --lesson if omitted.
 		if lesson == "" {
 			lesson = reason
 		}
 		if lesson == "" {
+			if action == DecisionFreeze {
+				return nil, fmt.Errorf("封存路线为赛马基线必须通过 --lesson 写明当前实测战绩与架构天花板")
+			}
 			return nil, fmt.Errorf("排除路线/放弃攻关必须通过 --lesson 写明死因教训（避免日后重复踩坑）")
 		}
 		if reason == "" {
@@ -963,8 +1047,16 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 
 	switch action {
 	case DecisionContinue:
-		if it.Status == StatusAbandoned {
-			return nil, fmt.Errorf("%s 已排除/放弃，不能选择 continue", it.ID)
+		if nb.IsEffectivelyClosed(it.ID) {
+			return nil, fmt.Errorf("%s 已排除或封存为基线，不能选择 continue", it.ID)
+		}
+		if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+			return nil, &GateError{
+				Code:    "ROUTE_CAP_NO_CONTINUE",
+				ItemID:  root.ID,
+				Message: fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），已剥夺自批 continue 续命权", root.ID, used, capRuns),
+				Hint:    fmt.Sprintf("禁止在同一低天花板架构上继续雕花；请执行 expnote decide %s freeze --lesson \"成绩与天花板\" 封存为赛马基线，或 abandon 后提出结构不同的新路线", root.ID),
+			}
 		}
 		if opts.Budget < 1 || opts.Budget > MaxContinueBudget {
 			return nil, fmt.Errorf("continue 必须指定 --budget 1..%d（小步续期，到期复审）", MaxContinueBudget)
@@ -1027,6 +1119,24 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		}
 		nb.FocusID = target.ID
 
+	case DecisionFreeze:
+		if it.Kind != KindRoute {
+			return nil, fmt.Errorf("freeze 仅用于封存整条技术路线 (R#) 为赛马基线；放弃局部矛盾请用 abandon")
+		}
+		if it.Status == StatusAbandoned || it.Status == StatusBaseline {
+			return nil, fmt.Errorf("%s 当前状态为 %s，无需再次 freeze", it.ID, it.Status)
+		}
+		it.Status = StatusBaseline
+		it.Lesson = lesson
+		it.Probation = false
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = 0
+		it.StopIf = ""
+		if nb.FocusID == it.ID || nb.IsAncestor(it.ID, nb.FocusID) {
+			nb.FocusID = ""
+		}
+
 	case DecisionAbandon:
 		if it.RevivedFrom != "" {
 			// Dim and record the failed spark as disproved so the same source cannot re-revive.
@@ -1053,8 +1163,8 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		}
 
 	case DecisionRevive:
-		if it.Status != StatusAbandoned {
-			return nil, fmt.Errorf("%s 当前状态为 %s，只有已排除/放弃的路线或节点需要 revive", it.ID, it.Status)
+		if it.Status != StatusAbandoned && it.Status != StatusBaseline {
+			return nil, fmt.Errorf("%s 当前状态为 %s，只有已排除或已封存基线的路线/节点需要 revive", it.ID, it.Status)
 		}
 		if it.ParentID != "" && nb.IsEffectivelyAbandoned(it.ParentID) {
 			return nil, fmt.Errorf("%s 所属上层路线 %s 仍处于已排除状态，请先复活上层路线", it.ID, it.ParentID)
@@ -1148,6 +1258,8 @@ func normalizeDecisionAction(raw string) string {
 		return DecisionSwitch
 	case "backtrack":
 		return DecisionBacktrack
+	case "freeze", "baseline":
+		return DecisionFreeze
 	case "abandon", "close", "deadend":
 		return DecisionAbandon
 	case "revive", "reopen":
@@ -1163,7 +1275,7 @@ func (nb *Notebook) Alerts() []Alert {
 	hasSevere := false
 
 	for _, it := range nb.Items {
-		if nb.IsEffectivelyAbandoned(it.ID) {
+		if nb.IsEffectivelyClosed(it.ID) {
 			continue
 		}
 		if it.ReviewRequired {
@@ -1172,6 +1284,20 @@ func (nb *Notebook) Alerts() []Alert {
 				Code:    "REVIEW_REQUIRED",
 				ItemID:  it.ID,
 				Message: fmt.Sprintf("%s 触发审查红灯：%s（请先 expnote decide %s ...）", it.ID, it.ReviewReason, it.ID),
+			})
+		}
+	}
+
+	for _, r := range nb.Routes() {
+		if r.Status == StatusAbandoned || r.Status == StatusBaseline || r.Status == StatusResolved {
+			continue
+		}
+		if _, used, capRuns, capped := nb.RouteCapExceeded(r.ID); capped {
+			hasSevere = true
+			alerts = append(alerts, Alert{
+				Code:    "ROUTE_CAP_REACHED",
+				ItemID:  r.ID,
+				Message: fmt.Sprintf("路线 %s 已达 0->1 探索上限 %d/%d 轮且未通过无卡顿 M/L 突破，禁止继续雕花与 continue，请 freeze 封存为赛马基线或 abandon 换架构", r.ID, used, capRuns),
 			})
 		}
 	}
@@ -1205,7 +1331,7 @@ func (nb *Notebook) Alerts() []Alert {
 	}
 
 	for _, it := range nb.Items {
-		if nb.IsEffectivelyAbandoned(it.ID) || it.Status == StatusResolved {
+		if nb.IsEffectivelyClosed(it.ID) || it.Status == StatusResolved {
 			continue
 		}
 		if it.Tag != TagPotential || it.ID == nb.FocusID {

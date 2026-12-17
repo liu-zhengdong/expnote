@@ -24,8 +24,8 @@ func RenderOverview(w io.Writer, nb *store.Notebook) {
 // RenderOverviewWithOptions writes the overview with explicit display options.
 func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptions) {
 	fmt.Fprintf(w, "[GOAL] %s\n", nb.Goal)
-	fmt.Fprintf(w, "  phase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d\n",
-		nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall)
+	fmt.Fprintf(w, "  phase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
+		nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall, nb.Config.MaxRouteRuns)
 
 	// 1. You Are Here
 	if focus := nb.FindItem(nb.FocusID); focus != nil {
@@ -50,12 +50,15 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		}
 	}
 
-	// Split routes into excluded (abandoned) vs live (active/candidate/paused/resolved).
-	var excluded, live []*store.Item
+	// Split routes into excluded (abandoned), frozen baselines, vs live (active/candidate/paused/resolved).
+	var excluded, baselines, live []*store.Item
 	for _, r := range nb.Routes() {
-		if r.Status == store.StatusAbandoned {
+		switch r.Status {
+		case store.StatusAbandoned:
 			excluded = append(excluded, r)
-		} else {
+		case store.StatusBaseline:
+			baselines = append(baselines, r)
+		default:
 			live = append(live, r)
 		}
 	}
@@ -90,13 +93,43 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		}
 	}
 
+	// 2b. Frozen Showdown Baselines
+	if len(baselines) > 0 {
+		fmt.Fprintf(w, "\n[BASELINES (赛马对照基线)]\n")
+		for _, r := range baselines {
+			desc := nb.SubtreeDescendantCount(r.ID)
+			subCosts := nb.SubtreeCostCounts(r.ID)
+			var meta []string
+			meta = append(meta, "已封存基线", fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
+			collapsed := !opts.ExpandClosed && desc > 0
+			if collapsed {
+				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
+			}
+			fmt.Fprintf(w, "  ⛨ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
+			if r.Lesson != "" {
+				fmt.Fprintf(w, "      战绩/天花板: %s\n", r.Lesson)
+			}
+			for _, sp := range r.Sparks {
+				if sp.Status == store.SparkOpen {
+					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sp.FromID, sp.Note)
+				}
+			}
+			if !collapsed {
+				children := nb.ChildrenOf(r.ID)
+				for i, ch := range children {
+					renderFlawTree(w, nb, ch, "    ", i == len(children)-1, opts)
+				}
+			}
+		}
+	}
+
 	// 3. Active & Candidate Routes
 	fmt.Fprintf(w, "\n[ROUTES]\n")
 	if len(live) == 0 {
-		if len(excluded) == 0 {
-			fmt.Fprintf(w, "  (暂无技术路线，可用 expnote route \"路线构想\" --e2e \"如何验证目标\" 添加)\n")
+		if len(excluded) == 0 && len(baselines) == 0 {
+			fmt.Fprintf(w, "  (暂无技术路线，可用 expnote route \"路线构想\" --e2e \"如何验证目标\" --ceiling \"结构上限\" 添加)\n")
 		} else {
-			fmt.Fprintf(w, "  (当前无推进中路线，请结合上方已排除教训提出新路线: expnote route \"...\" --solves \"...\")\n")
+			fmt.Fprintf(w, "  (当前无推进中路线，请提出与已有基线/死路结构本质不同的新路线同台赛马: expnote route \"...\" --solves \"...\" --ceiling \"...\")\n")
 		}
 	} else {
 		for idx, r := range live {
@@ -110,7 +143,7 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 	// 4. Highlights (High Potential / Interesting)
 	var potentials, interestings []*store.Item
 	for _, it := range nb.Items {
-		if nb.IsEffectivelyAbandoned(it.ID) || it.Status == store.StatusResolved {
+		if nb.IsEffectivelyClosed(it.ID) || it.Status == store.StatusResolved {
 			continue
 		}
 		switch it.Tag {
@@ -193,6 +226,13 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	} else {
 		meta = append(meta, subCosts.String())
 	}
+	if nb.Config.MaxRouteRuns > 0 && !nb.IsBreakthroughRoute(r.ID) && r.Status != store.StatusResolved {
+		quota := fmt.Sprintf("探索配额%d/%d", subCosts.Total(), nb.Config.MaxRouteRuns)
+		if subCosts.Total() >= nb.Config.MaxRouteRuns {
+			quota += "!"
+		}
+		meta = append(meta, quota)
+	}
 	if d := nb.SubtreeMaxUnresolvedDepth(r.ID); d > 0 {
 		meta = append(meta, fmt.Sprintf("矛盾深度%d", d))
 	}
@@ -215,6 +255,9 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	}
 	if r.EndToEnd != "" {
 		fmt.Fprintf(w, "     ↳ 接回目标: %s\n", r.EndToEnd)
+	}
+	if r.Ceiling != "" {
+		fmt.Fprintf(w, "     ↳ 架构天花板: %s\n", r.Ceiling)
 	}
 	for _, sp := range r.Sparks {
 		if sp.Status == store.SparkOpen && sp.FromID != r.RevivedFrom {
@@ -301,6 +344,8 @@ func statusLabel(it *store.Item) string {
 		return "备选"
 	case store.StatusPaused:
 		return "暂搁"
+	case store.StatusBaseline:
+		return "已封存基线"
 	case store.StatusResolved:
 		if it.Kind == store.KindRoute {
 			return "已跑通"
@@ -333,6 +378,9 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 	}
 	if it.EndToEnd != "" {
 		fmt.Fprintf(w, "  接回目标方式: %s\n", it.EndToEnd)
+	}
+	if it.Ceiling != "" {
+		fmt.Fprintf(w, "  架构天花板自检: %s\n", it.Ceiling)
 	}
 	if it.Lesson != "" {
 		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)

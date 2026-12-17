@@ -144,12 +144,13 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "单条路线上未解决矛盾/补丁链最大深度")
 	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同节点连续无进展告警阈值")
+	maxRouteRuns := fs.Int("max-route-runs", store.DefaultMaxRouteRuns, "0->1 期单条路线累计探索轮次硬上限（到期须 freeze 成基线或 abandon，禁自批 continue）")
 	stalePotential := fs.Int("stale-potential", store.DefaultStalePotential, "高潜力方向搁置提醒轮数")
 	force := fs.Bool("force", false, "若已存在笔记本则覆盖重建")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"force": true, "h": true, "help": true},
-		map[string]bool{"max-depth": true, "max-stall": true, "stale-potential": true},
+		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "stale-potential": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -176,6 +177,7 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 		Goal:           goal,
 		MaxDepth:       *maxDepth,
 		MaxStall:       *maxStall,
+		MaxRouteRuns:   *maxRouteRuns,
 		StalePotential: *stalePotential,
 	})
 	if err != nil {
@@ -210,7 +212,7 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 	RenderOverviewWithOptions(stdout, nb, RenderOptions{ExpandClosed: *all})
 	if *check {
 		for _, a := range nb.Alerts() {
-			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" {
+			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" || a.Code == "ROUTE_CAP_REACHED" {
 				return ExitGate
 			}
 		}
@@ -221,22 +223,23 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("route", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	solves := fs.String("solves", "", "绕开哪条旧路线的什么核心矛盾")
+	solves := fs.String("solves", "", "绕开哪条旧路线的什么核心矛盾或天花板")
 	e2e := fs.String("e2e", "", "该路线如何端到端接回总目标（留空则标为雏形）")
+	ceiling := fs.String("ceiling", "", "架构天花板自检：修到100分时它是否真正具备目标核心能力，而非隔离补丁路由器")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "tag": true, "why": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -250,6 +253,7 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		Title:     title,
 		Solves:    *solves,
 		EndToEnd:  *e2e,
+		Ceiling:   *ceiling,
 		Tag:       *tag,
 		TagWhy:    *why,
 		Candidate: *candidate,
@@ -497,7 +501,7 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	budget := fs.Int("budget", 0, "continue(1..5) 或 revive(默认1, 最多2) 允许的实验轮数")
 	stopIf := fs.String("stop-if", "", "continue 或 revive 承诺的可证伪止损条件")
 	reason := fs.String("reason", "", "本次决策理由")
-	lesson := fs.String("lesson", "", "abandon 排除路线/放弃攻关时必须沉淀的死因教训")
+	lesson := fs.String("lesson", "", "abandon 排除死因或 freeze 封存基线时的实测战绩与架构天花板")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"h": true, "help": true},
@@ -508,7 +512,7 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	pos := fs.Args()
 	if len(pos) < 2 {
-		fmt.Fprintln(stderr, "用法: expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if \"...\"] [--lesson \"...\"] [--reason \"...\"]")
+		fmt.Fprintln(stderr, "用法: expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if \"...\"] [--lesson \"...\"] [--reason \"...\"]")
 		return ExitError
 	}
 
@@ -611,10 +615,10 @@ func printHelp(w io.Writer) {
 用法:
   expnote [--file path]                     查看一屏科研路线总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
-          [--max-depth 3] [--max-stall 3] [--stale-potential 5] [--force]
-  expnote status [--check] [--all]          查看总览（默认折叠已排除路线子树；--all 展开，--check 遇严重告警返回 2）
+          [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--stale-potential 5] [--force]
+  expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
   expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
-          [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"]
+          [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
           [--tag potential|interesting --why "..."] [--candidate]
   expnote flaw "核心矛盾或攻关问题" --under <R#|F#>
           [--tag potential|interesting --why "..."] [--no-focus]
@@ -625,9 +629,9 @@ func printHelp(w io.Writer) {
                                             更新高潜力/有趣标记
   expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
                                             挂跨路线灵感火花（不切焦点；--dismiss 标记假火花并熄灯）
-  expnote decide <R#|F#> <continue|switch|backtrack|abandon|revive>
+  expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive>
           [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
-                                            红灯/深挖/复活时的显式决策（abandon 须写 --lesson，revive 须带 --from 进试用期）
+                                            红灯/触顶/深挖/复活时的显式决策（freeze 封存赛马基线与 abandon 均须写 --lesson）
   expnote show <R#|F#>                      查看单条路线或矛盾的完整实验与决策历史
   expnote alpha [delta_key]                 查看公共库 proven_deltas 团队超越公开基线的私有实证增量与源码入口
 

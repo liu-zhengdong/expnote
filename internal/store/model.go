@@ -7,6 +7,7 @@ const (
 	DefaultFileName       = ".expnote.json"
 	DefaultMaxDepth       = 3
 	DefaultMaxStall       = 3
+	DefaultMaxRouteRuns   = 4
 	DefaultStalePotential = 5
 	MaxContinueBudget     = 5
 	DefaultReviveBudget   = 1
@@ -24,6 +25,7 @@ const (
 	StatusActive    = "active"    // Currently being pursued / investigated
 	StatusCandidate = "candidate" // Parked candidate route / early idea not yet active focus
 	StatusPaused    = "paused"    // Temporarily set aside via switch/backtrack
+	StatusBaseline  = "baseline"  // Frozen as a showdown benchmark baseline (no further polishing)
 	StatusResolved  = "resolved"  // Route achieved Goal, or Flaw verified as resolved
 	StatusAbandoned = "abandoned" // Route excluded (with Lesson), or Flaw confirmed dead-end/unsolvable
 )
@@ -67,6 +69,7 @@ const (
 	DecisionContinue  = "continue"
 	DecisionSwitch    = "switch"
 	DecisionBacktrack = "backtrack"
+	DecisionFreeze    = "freeze"
 	DecisionAbandon   = "abandon"
 	DecisionRevive    = "revive"
 )
@@ -74,6 +77,7 @@ const (
 type Config struct {
 	MaxDepth       int `json:"max_depth"`
 	MaxStall       int `json:"max_stall"`
+	MaxRouteRuns   int `json:"max_route_runs"`
 	StalePotential int `json:"stale_potential"`
 }
 
@@ -100,7 +104,8 @@ type Item struct {
 	OriginID       string    `json:"origin_id,omitempty"`  // Runtime-captured FocusID when created
 	Solves         string    `json:"solves,omitempty"`     // For Route: which prior flaw/dead-end this route avoids
 	EndToEnd       string    `json:"end_to_end,omitempty"` // For Route: how it connects back to the Goal (empty => prototype/incomplete)
-	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon: root-cause lesson preserved forever
+	Ceiling        string    `json:"ceiling,omitempty"`    // For Route: architectural ceiling check (what happens even at 100% polish)
+	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline verdict
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
 	TagWhy         string    `json:"tag_why,omitempty"`

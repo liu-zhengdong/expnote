@@ -1,14 +1,17 @@
 # expnote
 
-放在实验旁边的科研总览笔记本 CLI（纯 Go 零外部依赖，单文件 `.expnote.json` 存储，不介入实验执行流程）。
+放在实验旁边的科研路线总览笔记本 CLI（纯 Go 零外部依赖，单文件 `.expnote.json` 存储，不介入实验执行流程）。
 
-## 核心定位
+## 核心心智模型：`Goal -> Route -> Flaw -> Lesson`
 
-- **像 `test` / `git status` 一样随时跑一眼**：一屏展示研究总目标、当前所在前提链、所有主假设与下挂前提、标注的「高潜力 / 有趣」方向（含理由与搁置轮数）以及结构告警。
-- **有脾气的轻门禁（只管笔记本记账，不碰训练脚本）**：
-  - 区分「并列实验轮次」与「未解决必要前提链（`requires`）」；只限制未解决前提深度（默认 `3`），不限同一假设下的实验次数。
-  - 未解决前提链超深、或同一分支连续无进展达阈值（默认 `3`）时，笔记本拒绝继续向下派生或追加记录（返回退出码 `2` 并直接吐出全局总览），要求先执行 `decide` 显式表态。
-  - 红灯或满深度期间直接往主目标挂新假设时，自动保留原焦点来源并要求 `--impact` 写清如何改变主目标判断，防止换名重挂逃逸。
+科研攻关大目标时，不是平铺一堆零散小假设，而是沿技术路线螺旋演化：
+1. **Route (`R1`, `R2`...)**：立一条冲着总目标去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回总目标 `--e2e`；未填 `--e2e` 时自动标为 `雏形·未接端到端`）。
+2. **Flaw (`F1`, `F2`...)**：记录当前路线暴露的核心矛盾，或攻关该矛盾时引出的下层子矛盾（补丁链）。
+3. **Lesson**：当一条路线修不通被 `abandon` 排除时，必须写明 `--lesson` 死因教训，永久留在总览顶部 `[EXCLUDED ROUTES & LESSONS]`（并默认折叠其历史子矛盾），防止重复踩坑。
+4. **轻门禁（只管笔记本记账，不碰训练脚本）**：
+   - 限制单条路线上的未解决矛盾/补丁深度（默认 `3`），不限直接对着总目标跑端到端验证的次数。
+   - 试图打第 4 层补丁、或同节点连续 `3` 次实验无进展时，笔记本拦截并返回退出码 `2` + 打印全图，要求执行 `decide`（`continue` 小步续期 / `switch` 切备选路线 / `backtrack` 退回上层 / `abandon` 沉淀死因排除）。
+   - 红灯或满深度期间直接另开活跃路线必须通过 `--solves` 说明如何绕开当前死结，防换马甲逃逸。
 
 ## 构建与安装
 
@@ -20,36 +23,31 @@ go build -o ~/.local/bin/expnote ./cmd/expnote
 
 ```bash
 # 1. 初始化笔记本（默认 max-depth=3, max-stall=3）
-expnote init "验证新架构在同等算力下是否优于基线"
+expnote init "具备自主生长、知识压缩、结构复用与持续学习的世界模型"
 
-# 2. 添加主假设与高潜力/有趣方向
-expnote add "新结构有效"
-expnote add "数据配比比结构更关键" --tag potential --why "廉价对照即可先证伪主路径" --no-focus
-expnote add "残差缩放引发梯度尖峰" --tag interesting --why "loss 曲线出现异常双峰" --no-focus
+# 2. 立一条冲着总目标的技术路线
+expnote route "Transformer + 上下文学习" --e2e "在连续多世界流中直接评估陌生任务交互步数"
 
-# 3. 挂载必要前提（只有 --under 增加前提深度）
-expnote add "先解决训练不稳定" --under H1
-expnote add "修改初始化方案" --under P1
-expnote add "排查算子数值误差" --under P2
+# 3. 路线撞出核心矛盾 -> 深入攻关（只有 flaw --under 增加补丁深度）
+expnote flaw "上下文清空后记忆消失、推理期权重不可变" --under R1
+expnote flaw "外挂检索记忆库造成长程干扰" --under F1
 
-# 4. 记录实验证据（跑完顺带吐出全局总览；--verify 才会把前提标为已验证从而释放深度）
-expnote log P3 "切换 fp32 仍有 NaN" --effect inconclusive
+# 4. 记录实验证据（--resolve 才会把矛盾标为已解决从而释放深度）
+expnote log F2 "压缩索引后仍出现近邻检索碰撞" --effect refute
 
-# 5. 触发红灯或满深度时的显式表态出口
-expnote decide P3 continue --budget 2 --stop-if "两轮内仍不收敛就停" --reason "先测最后一组梯度裁剪"
-expnote decide P3 pivot --to H2 --reason "先花 10 分钟跑廉价数据配比对照"
-expnote decide P3 backtrack --to P1 --reason "退回上层直接换归一化"
-expnote decide P3 close --reason "排除算子数值问题"
+# 5. 修不动时承认本质死结、沉淀教训并切去新路线
+expnote decide R1 abandon --lesson "推理期权重固化，外挂检索越补越重"
+expnote route "推理期可变权重的端到端在线学习器" --solves "绕开 R1 推理期权重不可变" --e2e "直接测 1->100 陌生任务交互递减曲线"
 
-# 6. 随时一屏总览（默认折叠已关闭分支子树，--all 可展开） / 查看单节点详情
+# 6. 随时一屏总览（默认折叠已排除路线子树，--all 展开）
 expnote
 expnote status --all
 expnote status --check
-expnote show P3
+expnote show R1
 ```
 
 ## 退出码
 
 - `0`：正常
 - `1`：参数或 I/O 错误
-- `2`：触发笔记本轻门禁（超深、待表态、红灯期缺 `--impact` 或 `status --check` 存在严重告警）
+- `2`：触发笔记本轻门禁（补丁链超深、连续无进展待表态、红灯期换路线缺 `--solves`，或 `status --check` 存在严重告警）

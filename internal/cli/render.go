@@ -10,10 +10,10 @@ import (
 
 // RenderOptions controls overview rendering behavior.
 type RenderOptions struct {
-	ExpandClosed bool // when false (default), descendants of closed branches are collapsed
+	ExpandClosed bool // when false (default), descendants of abandoned routes/flaws are collapsed
 }
 
-// RenderOverview writes a compact, single-screen overview of the research notebook.
+// RenderOverview writes a compact, single-screen route-and-flaw overview.
 func RenderOverview(w io.Writer, nb *store.Notebook) {
 	RenderOverviewWithOptions(w, nb, RenderOptions{})
 }
@@ -25,14 +25,14 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall)
 
 	// 1. You Are Here
-	if focus := nb.FindNode(nb.FocusID); focus != nil {
+	if focus := nb.FindItem(nb.FocusID); focus != nil {
 		chain := nb.PathToRoot(focus.ID)
 		parts := make([]string, 0, len(chain))
-		for _, n := range chain {
-			parts = append(parts, fmt.Sprintf("%s %s", n.ID, truncate(n.Title, 28)))
+		for _, it := range chain {
+			parts = append(parts, fmt.Sprintf("%s %s", it.ID, truncate(it.Title, 28)))
 		}
-		depth := nb.UnresolvedDepth(focus.ID)
-		depthMark := fmt.Sprintf("未解决前提深度 %d/%d", depth, nb.Config.MaxDepth)
+		depth := nb.UnresolvedFlawDepth(focus.ID)
+		depthMark := fmt.Sprintf("未解矛盾深度 %d/%d", depth, nb.Config.MaxDepth)
 		if depth >= nb.Config.MaxDepth {
 			depthMark += " !"
 		}
@@ -43,45 +43,86 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		}
 	}
 
-	// 2. Hypothesis & Prerequisite Tree
-	fmt.Fprintf(w, "\n[HYPOTHESES]\n")
-	roots := nb.ChildrenOf("")
-	if len(roots) == 0 {
-		fmt.Fprintf(w, "  (暂无假设，可用 expnote add \"假设内容\" 添加)\n")
-	} else {
-		for _, root := range roots {
-			renderNodeTree(w, nb, root, "", true, true, opts)
+	// Split routes into excluded (abandoned) vs live (active/candidate/paused/resolved).
+	var excluded, live []*store.Item
+	for _, r := range nb.Routes() {
+		if r.Status == store.StatusAbandoned {
+			excluded = append(excluded, r)
+		} else {
+			live = append(live, r)
 		}
 	}
 
-	// 3. Highlighted Directions (High Potential / Interesting)
-	var potentials, interestings []*store.Node
-	for _, n := range nb.Nodes {
-		if n.Status == store.StatusClosed || n.Status == store.StatusVerified {
+	// 2. Excluded Routes & Lessons
+	if len(excluded) > 0 {
+		fmt.Fprintf(w, "\n[EXCLUDED ROUTES & LESSONS]\n")
+		for _, r := range excluded {
+			desc := nb.SubtreeDescendantCount(r.ID)
+			subRuns := nb.SubtreeRunCount(r.ID)
+			var meta []string
+			meta = append(meta, fmt.Sprintf("%d runs", subRuns))
+			collapsed := !opts.ExpandClosed && desc > 0
+			if collapsed {
+				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
+			}
+			fmt.Fprintf(w, "  ✗ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
+			if r.Lesson != "" {
+				fmt.Fprintf(w, "      死因: %s\n", r.Lesson)
+			}
+			if !collapsed {
+				children := nb.ChildrenOf(r.ID)
+				for i, ch := range children {
+					renderFlawTree(w, nb, ch, "    ", i == len(children)-1, opts)
+				}
+			}
+		}
+	}
+
+	// 3. Active & Candidate Routes
+	fmt.Fprintf(w, "\n[ROUTES]\n")
+	if len(live) == 0 {
+		if len(excluded) == 0 {
+			fmt.Fprintf(w, "  (暂无技术路线，可用 expnote route \"路线构想\" --e2e \"如何验证目标\" 添加)\n")
+		} else {
+			fmt.Fprintf(w, "  (当前无推进中路线，请结合上方已排除教训提出新路线: expnote route \"...\" --solves \"...\")\n")
+		}
+	} else {
+		for idx, r := range live {
+			if idx > 0 {
+				fmt.Fprintln(w)
+			}
+			renderLiveRoute(w, nb, r, opts)
+		}
+	}
+
+	// 4. Highlights (High Potential / Interesting)
+	var potentials, interestings []*store.Item
+	for _, it := range nb.Items {
+		if nb.IsEffectivelyAbandoned(it.ID) || it.Status == store.StatusResolved {
 			continue
 		}
-		switch n.Tag {
+		switch it.Tag {
 		case store.TagPotential:
-			potentials = append(potentials, n)
+			potentials = append(potentials, it)
 		case store.TagInteresting:
-			interestings = append(interestings, n)
+			interestings = append(interestings, it)
 		}
 	}
 	if len(potentials) > 0 || len(interestings) > 0 {
 		fmt.Fprintf(w, "\n[HIGHLIGHTS]\n")
-		for _, n := range potentials {
-			idle := nb.TotalRuns - n.LastTouchedRun
+		for _, it := range potentials {
+			idle := nb.TotalRuns - it.LastTouchedRun
 			fmt.Fprintf(w, "  ★ 高潜力  %s %s  (runs:%d | 搁置:%d轮)  理由: %s\n",
-				n.ID, n.Title, len(n.Runs), idle, n.TagWhy)
+				it.ID, it.Title, nb.SubtreeRunCount(it.ID), idle, it.TagWhy)
 		}
-		for _, n := range interestings {
-			idle := nb.TotalRuns - n.LastTouchedRun
+		for _, it := range interestings {
+			idle := nb.TotalRuns - it.LastTouchedRun
 			fmt.Fprintf(w, "  ✦ 有趣    %s %s  (runs:%d | 搁置:%d轮)  理由: %s\n",
-				n.ID, n.Title, len(n.Runs), idle, n.TagWhy)
+				it.ID, it.Title, nb.SubtreeRunCount(it.ID), idle, it.TagWhy)
 		}
 	}
 
-	// 4. Structural Alerts
+	// 5. Structural Alerts
 	alerts := nb.Alerts()
 	if len(alerts) > 0 {
 		fmt.Fprintf(w, "\n[ALERTS]\n")
@@ -91,136 +132,189 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 	}
 }
 
-func renderNodeTree(w io.Writer, nb *store.Notebook, n *store.Node, prefix string, isLast bool, isRoot bool, opts RenderOptions) {
-	branch := "  "
-	childPrefix := "  "
-	if !isRoot {
-		if isLast {
-			branch = prefix + "└─ "
-			childPrefix = prefix + "   "
-		} else {
-			branch = prefix + "├─ "
-			childPrefix = prefix + "│  "
-		}
-	}
-
-	tagMark := ""
-	switch n.Tag {
-	case store.TagPotential:
-		tagMark = " ★高潜力"
-	case store.TagInteresting:
-		tagMark = " ✦有趣"
-	}
-
+func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts RenderOptions) {
+	tagMark := tagBadge(r.Tag)
 	focusMark := ""
-	if nb.FocusID == n.ID {
+	if nb.FocusID == r.ID {
 		focusMark = " <- 当前"
 	}
 
-	descendants := nb.SubtreeDescendantCount(n.ID)
-	collapsed := n.Status == store.StatusClosed && !opts.ExpandClosed && descendants > 0
+	var meta []string
+	meta = append(meta, statusLabel(r))
+	if r.EndToEnd == "" && (r.Status == store.StatusActive || r.Status == store.StatusCandidate) {
+		meta = append(meta, "雏形·未接端到端")
+	}
+	subRuns := nb.SubtreeRunCount(r.ID)
+	if subRuns != len(r.Runs) {
+		meta = append(meta, fmt.Sprintf("%d runs(含攻关%d)", len(r.Runs), subRuns))
+	} else {
+		meta = append(meta, fmt.Sprintf("%d runs", len(r.Runs)))
+	}
+	if d := nb.SubtreeMaxUnresolvedDepth(r.ID); d > 0 {
+		meta = append(meta, fmt.Sprintf("矛盾深度%d", d))
+	}
+	if r.StallCount > 0 && r.Status != store.StatusResolved {
+		meta = append(meta, fmt.Sprintf("连续无进展%d", r.StallCount))
+	}
+
+	fmt.Fprintf(w, "  %s %s%s  [%s]%s\n",
+		r.ID, r.Title, tagMark, strings.Join(meta, " | "), focusMark)
+
+	if r.Solves != "" {
+		fmt.Fprintf(w, "     ↳ 绕开: %s\n", r.Solves)
+	}
+	if r.EndToEnd != "" {
+		fmt.Fprintf(w, "     ↳ 接回目标: %s\n", r.EndToEnd)
+	}
+
+	children := nb.ChildrenOf(r.ID)
+	for i, ch := range children {
+		renderFlawTree(w, nb, ch, "  ", i == len(children)-1, opts)
+	}
+}
+
+func renderFlawTree(w io.Writer, nb *store.Notebook, it *store.Item, prefix string, isLast bool, opts RenderOptions) {
+	branch := prefix + "├─ "
+	childPrefix := prefix + "│  "
+	if isLast {
+		branch = prefix + "└─ "
+		childPrefix = prefix + "   "
+	}
+
+	tagMark := tagBadge(it.Tag)
+	focusMark := ""
+	if nb.FocusID == it.ID {
+		focusMark = " <- 当前"
+	}
+
+	desc := nb.SubtreeDescendantCount(it.ID)
+	collapsed := it.Status == store.StatusAbandoned && !opts.ExpandClosed && desc > 0
 
 	var meta []string
-	meta = append(meta, statusLabel(n))
-	if isRoot {
-		subRuns := nb.SubtreeRunCount(n.ID)
-		if subRuns != len(n.Runs) {
-			meta = append(meta, fmt.Sprintf("%d runs(含支线%d)", len(n.Runs), subRuns))
-		} else {
-			meta = append(meta, fmt.Sprintf("%d runs", len(n.Runs)))
-		}
-		if d := nb.SubtreeMaxUnresolvedDepth(n.ID); d > 0 && n.Status != store.StatusClosed {
-			meta = append(meta, fmt.Sprintf("未解前提深度%d", d))
-		}
-	} else {
-		meta = append(meta, fmt.Sprintf("%d runs", len(n.Runs)))
-		if n.Status == store.StatusActive || n.Status == store.StatusPaused {
-			meta = append(meta, fmt.Sprintf("深度%d", nb.UnresolvedDepth(n.ID)))
-		}
+	meta = append(meta, statusLabel(it))
+	meta = append(meta, fmt.Sprintf("%d runs", len(it.Runs)))
+	if it.Status == store.StatusActive || it.Status == store.StatusPaused {
+		meta = append(meta, fmt.Sprintf("深度%d", nb.UnresolvedFlawDepth(it.ID)))
 	}
 	if collapsed {
-		meta = append(meta, fmt.Sprintf("含%d个子前提已折叠", descendants))
+		meta = append(meta, fmt.Sprintf("含%d个子矛盾已折叠", desc))
 	}
-	if n.StallCount > 0 && n.Status != store.StatusClosed && n.Status != store.StatusVerified {
-		meta = append(meta, fmt.Sprintf("连续无进展%d", n.StallCount))
-	}
-	if n.RevisesID != "" {
-		meta = append(meta, fmt.Sprintf("修订自%s", n.RevisesID))
+	if it.StallCount > 0 && it.Status != store.StatusAbandoned && it.Status != store.StatusResolved {
+		meta = append(meta, fmt.Sprintf("连续无进展%d", it.StallCount))
 	}
 
 	fmt.Fprintf(w, "%s%s %s%s  [%s]%s\n",
-		branch, n.ID, n.Title, tagMark, strings.Join(meta, " | "), focusMark)
+		branch, it.ID, it.Title, tagMark, strings.Join(meta, " | "), focusMark)
+	if it.Status == store.StatusAbandoned && it.Lesson != "" {
+		fmt.Fprintf(w, "%s   死因: %s\n", childPrefix, it.Lesson)
+	}
 
 	if collapsed {
 		return
 	}
-
-	children := nb.ChildrenOf(n.ID)
+	children := nb.ChildrenOf(it.ID)
 	for i, ch := range children {
-		renderNodeTree(w, nb, ch, childPrefix, i == len(children)-1, false, opts)
+		renderFlawTree(w, nb, ch, childPrefix, i == len(children)-1, opts)
 	}
 }
 
-func statusLabel(n *store.Node) string {
-	if n.ReviewRequired && n.Status != store.StatusClosed {
+func tagBadge(tag string) string {
+	switch tag {
+	case store.TagPotential:
+		return " ★高潜力"
+	case store.TagInteresting:
+		return " ✦有趣"
+	default:
+		return ""
+	}
+}
+
+func statusLabel(it *store.Item) string {
+	if it.ReviewRequired && it.Status != store.StatusAbandoned {
 		return "需表态!"
 	}
-	switch n.Status {
+	switch it.Status {
 	case store.StatusActive:
+		if it.Kind == store.KindFlaw {
+			return "攻关中"
+		}
 		return "推进中"
+	case store.StatusCandidate:
+		return "备选"
 	case store.StatusPaused:
 		return "暂搁"
-	case store.StatusVerified:
-		return "已验证"
-	case store.StatusClosed:
-		return "已关闭"
+	case store.StatusResolved:
+		if it.Kind == store.KindRoute {
+			return "已跑通"
+		}
+		return "已解决"
+	case store.StatusAbandoned:
+		if it.Kind == store.KindRoute {
+			return "已排除"
+		}
+		return "已放弃"
 	default:
-		return n.Status
+		return it.Status
 	}
 }
 
-// RenderNodeDetail prints full history for a single node (`expnote show <ID>`).
-func RenderNodeDetail(w io.Writer, nb *store.Notebook, n *store.Node) {
-	fmt.Fprintf(w, "%s: %s\n", n.ID, n.Title)
-	fmt.Fprintf(w, "  状态: %s | 关系: %s", statusLabel(n), n.Relation)
-	if n.ParentID != "" {
-		fmt.Fprintf(w, " -> 父节点 %s | 未解决前提深度: %d/%d", n.ParentID, nb.UnresolvedDepth(n.ID), nb.Config.MaxDepth)
+// RenderItemDetail prints full history for a single route or flaw (`expnote show <ID>`).
+func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
+	kindLabel := "技术路线"
+	if it.Kind == store.KindFlaw {
+		kindLabel = "核心矛盾/攻关"
+	}
+	fmt.Fprintf(w, "%s [%s]: %s\n", it.ID, kindLabel, it.Title)
+	fmt.Fprintf(w, "  状态: %s", statusLabel(it))
+	if it.ParentID != "" {
+		fmt.Fprintf(w, " | 所属: %s | 未解矛盾深度: %d/%d", it.ParentID, nb.UnresolvedFlawDepth(it.ID), nb.Config.MaxDepth)
 	}
 	fmt.Fprintln(w)
-	if n.Tag != "" {
-		fmt.Fprintf(w, "  标签: %s (%s)\n", n.Tag, n.TagWhy)
+	if it.Solves != "" {
+		fmt.Fprintf(w, "  绕开旧死结: %s\n", it.Solves)
 	}
-	if n.RevisesID != "" {
-		fmt.Fprintf(w, "  修订自: %s\n", n.RevisesID)
+	if it.EndToEnd != "" {
+		fmt.Fprintf(w, "  接回目标方式: %s\n", it.EndToEnd)
 	}
-	if n.OriginID != "" {
-		fmt.Fprintf(w, "  创建时上下文焦点: %s\n", n.OriginID)
+	if it.Lesson != "" {
+		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
 	}
-	if n.Impact != "" {
-		fmt.Fprintf(w, "  对主目标影响: %s\n", n.Impact)
+	if it.Tag != "" {
+		fmt.Fprintf(w, "  标签: %s (%s)\n", it.Tag, it.TagWhy)
 	}
-	if n.ReviewRequired {
-		fmt.Fprintf(w, "  门禁阻塞: %s\n", n.ReviewReason)
+	if it.OriginID != "" {
+		fmt.Fprintf(w, "  创建时上下文焦点: %s\n", it.OriginID)
 	}
-	if n.StopIf != "" {
-		fmt.Fprintf(w, "  续期止损条件: %s (剩余预算: %d 轮)\n", n.StopIf, n.ApprovedBudget)
+	if it.ReviewRequired {
+		fmt.Fprintf(w, "  门禁阻塞: %s\n", it.ReviewReason)
+	}
+	if it.StopIf != "" {
+		fmt.Fprintf(w, "  续期止损条件: %s (剩余预算: %d 轮)\n", it.StopIf, it.ApprovedBudget)
 	}
 
-	fmt.Fprintf(w, "\n[RUNS (%d)]\n", len(n.Runs))
-	if len(n.Runs) == 0 {
+	children := nb.ChildrenOf(it.ID)
+	if len(children) > 0 {
+		fmt.Fprintf(w, "\n[FLAWS (%d)]\n", len(children))
+		for i, ch := range children {
+			renderFlawTree(w, nb, ch, "  ", i == len(children)-1, RenderOptions{ExpandClosed: true})
+		}
+	}
+
+	fmt.Fprintf(w, "\n[RUNS (%d)]\n", len(it.Runs))
+	if len(it.Runs) == 0 {
 		fmt.Fprintf(w, "  (暂无实验记录)\n")
 	}
-	for _, r := range n.Runs {
+	for _, r := range it.Runs {
 		v := ""
-		if r.Verified {
-			v = " +verified"
+		if r.Resolved {
+			v = " +resolved"
 		}
 		fmt.Fprintf(w, "  #%d [%s%s] %s\n", r.Seq, r.Effect, v, r.Summary)
 	}
 
 	var decs []*store.Decision
 	for _, d := range nb.Decisions {
-		if d.NodeID == n.ID || d.TargetID == n.ID {
+		if d.ItemID == it.ID || d.TargetID == it.ID {
 			decs = append(decs, d)
 		}
 	}
@@ -234,7 +328,7 @@ func RenderNodeDetail(w io.Writer, nb *store.Notebook, n *store.Node) {
 			if d.Budget > 0 {
 				extra += fmt.Sprintf(" (budget=%d, stop_if=%q)", d.Budget, d.StopIf)
 			}
-			fmt.Fprintf(w, "  #%d %s %s%s | 理由: %s\n", d.Seq, d.NodeID, d.Action, extra, d.Reason)
+			fmt.Fprintf(w, "  #%d %s %s%s | 理由: %s\n", d.Seq, d.ItemID, d.Action, extra, d.Reason)
 		}
 	}
 }

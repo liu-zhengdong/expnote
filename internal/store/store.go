@@ -95,8 +95,8 @@ func normalizeNotebook(nb *Notebook) {
 	if nb.Config.StalePotential <= 0 {
 		nb.Config.StalePotential = DefaultStalePotential
 	}
-	if nb.Nodes == nil {
-		nb.Nodes = []*Node{}
+	if nb.Items == nil {
+		nb.Items = []*Item{}
 	}
 }
 

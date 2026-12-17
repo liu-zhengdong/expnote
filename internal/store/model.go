@@ -3,7 +3,7 @@ package store
 import "time"
 
 const (
-	CurrentVersion        = 1
+	CurrentVersion        = 2
 	DefaultFileName       = ".expnote.json"
 	DefaultMaxDepth       = 3
 	DefaultMaxStall       = 3
@@ -11,21 +11,22 @@ const (
 	MaxContinueBudget     = 5
 )
 
-// Node statuses.
+// Item kinds.
 const (
-	StatusActive   = "active"
-	StatusPaused   = "paused"
-	StatusVerified = "verified"
-	StatusClosed   = "closed"
+	KindRoute = "route" // End-to-end or candidate technical route toward the Goal (R1, R2...)
+	KindFlaw  = "flaw"  // Exposed flaw / bottleneck / sub-problem under a Route or parent Flaw (F1, F2...)
 )
 
-// Node relations.
+// Item statuses.
 const (
-	RelationTests    = "tests"
-	RelationRequires = "requires"
+	StatusActive    = "active"    // Currently being pursued / investigated
+	StatusCandidate = "candidate" // Parked candidate route / early idea not yet active focus
+	StatusPaused    = "paused"    // Temporarily set aside via switch/backtrack
+	StatusResolved  = "resolved"  // Route achieved Goal, or Flaw verified as resolved
+	StatusAbandoned = "abandoned" // Route excluded (with Lesson), or Flaw confirmed dead-end/unsolvable
 )
 
-// Node tags.
+// Tags for surfacing promising or curious directions.
 const (
 	TagNone        = ""
 	TagPotential   = "potential"
@@ -42,9 +43,9 @@ const (
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
-	DecisionPivot     = "pivot"
+	DecisionSwitch    = "switch"
 	DecisionBacktrack = "backtrack"
-	DecisionClose     = "close"
+	DecisionAbandon   = "abandon"
 )
 
 type Config struct {
@@ -60,22 +61,23 @@ type Notebook struct {
 	FocusID      string      `json:"focus_id,omitempty"`
 	TotalRuns    int         `json:"total_runs"`
 	LastGoalMove int         `json:"last_goal_move"`
-	NextHSeq     int         `json:"next_h_seq"`
-	NextPSeq     int         `json:"next_p_seq"`
-	Nodes        []*Node     `json:"nodes"`
+	NextRSeq     int         `json:"next_r_seq"`
+	NextFSeq     int         `json:"next_f_seq"`
+	Items        []*Item     `json:"items"`
 	Decisions    []*Decision `json:"decisions,omitempty"`
 	CreatedAt    time.Time   `json:"created_at"`
 	UpdatedAt    time.Time   `json:"updated_at"`
 }
 
-type Node struct {
+type Item struct {
 	ID             string    `json:"id"`
+	Kind           string    `json:"kind"` // "route" | "flaw"
 	Title          string    `json:"title"`
-	ParentID       string    `json:"parent_id,omitempty"`
-	Relation       string    `json:"relation"`
-	RevisesID      string    `json:"revises_id,omitempty"`
-	OriginID       string    `json:"origin_id,omitempty"`
-	Impact         string    `json:"impact,omitempty"`
+	ParentID       string    `json:"parent_id,omitempty"`  // Empty for Route; R# or F# for Flaw
+	OriginID       string    `json:"origin_id,omitempty"`  // Runtime-captured FocusID when created
+	Solves         string    `json:"solves,omitempty"`     // For Route: which prior flaw/dead-end this route avoids
+	EndToEnd       string    `json:"end_to_end,omitempty"` // For Route: how it connects back to the Goal (empty => prototype/incomplete)
+	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon: root-cause lesson preserved forever
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
 	TagWhy         string    `json:"tag_why,omitempty"`
@@ -94,13 +96,13 @@ type Run struct {
 	Seq       int       `json:"seq"`
 	Summary   string    `json:"summary"`
 	Effect    string    `json:"effect"`
-	Verified  bool      `json:"verified,omitempty"`
+	Resolved  bool      `json:"resolved,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 type Decision struct {
 	Seq       int       `json:"seq"`
-	NodeID    string    `json:"node_id"`
+	ItemID    string    `json:"item_id"`
 	Action    string    `json:"action"`
 	TargetID  string    `json:"target_id,omitempty"`
 	Budget    int       `json:"budget,omitempty"`
@@ -109,17 +111,16 @@ type Decision struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Alert represents a structural warning displayed in overview.
 type Alert struct {
 	Code    string
-	NodeID  string
+	ItemID  string
 	Message string
 }
 
 // GateError indicates a lightweight notebook guardrail blocked the operation.
 type GateError struct {
 	Code    string
-	NodeID  string
+	ItemID  string
 	Message string
 	Hint    string
 }

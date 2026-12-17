@@ -16,7 +16,7 @@ type InitOptions struct {
 func NewNotebook(opts InitOptions) (*Notebook, error) {
 	goal := strings.TrimSpace(opts.Goal)
 	if goal == "" {
-		return nil, fmt.Errorf("总目标不能为空")
+		return nil, fmt.Errorf("研究总目标不能为空")
 	}
 	maxDepth := opts.MaxDepth
 	if maxDepth <= 0 {
@@ -39,50 +39,60 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 			MaxStall:       maxStall,
 			StalePotential: stalePotential,
 		},
-		Nodes:     []*Node{},
+		Items:     []*Item{},
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, nil
 }
 
-// FindNode looks up a node by ID (case-insensitive).
-func (nb *Notebook) FindNode(id string) *Node {
+// FindItem looks up a route or flaw by ID (case-insensitive).
+func (nb *Notebook) FindItem(id string) *Item {
 	needle := strings.ToUpper(strings.TrimSpace(id))
 	if needle == "" {
 		return nil
 	}
-	for _, n := range nb.Nodes {
-		if strings.ToUpper(n.ID) == needle {
-			return n
+	for _, it := range nb.Items {
+		if strings.ToUpper(it.ID) == needle {
+			return it
 		}
 	}
 	return nil
 }
 
-// ChildrenOf returns direct child nodes of parentID in creation order.
-// Pass "" for top-level hypotheses.
-func (nb *Notebook) ChildrenOf(parentID string) []*Node {
-	var out []*Node
-	for _, n := range nb.Nodes {
-		if n.ParentID == parentID {
-			out = append(out, n)
+// Routes returns all top-level routes in creation order.
+func (nb *Notebook) Routes() []*Item {
+	var out []*Item
+	for _, it := range nb.Items {
+		if it.Kind == KindRoute {
+			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// PathToRoot returns the chain from root hypothesis down to nodeID.
-func (nb *Notebook) PathToRoot(nodeID string) []*Node {
-	var rev []*Node
+// ChildrenOf returns direct child flaws of parentID in creation order.
+func (nb *Notebook) ChildrenOf(parentID string) []*Item {
+	var out []*Item
+	for _, it := range nb.Items {
+		if it.ParentID == parentID && it.Kind == KindFlaw {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// PathToRoot returns the chain from root Route down to itemID.
+func (nb *Notebook) PathToRoot(itemID string) []*Item {
+	var rev []*Item
 	visited := make(map[string]bool)
-	cur := nb.FindNode(nodeID)
+	cur := nb.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
 		rev = append(rev, cur)
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindNode(cur.ParentID)
+		cur = nb.FindItem(cur.ParentID)
 	}
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
@@ -90,64 +100,71 @@ func (nb *Notebook) PathToRoot(nodeID string) []*Node {
 	return rev
 }
 
-// UnresolvedDepth counts unresolved `requires` prerequisite nodes on the path
-// from nodeID up to its top-level hypothesis.
-// Top-level hypotheses have depth 0.
-func (nb *Notebook) UnresolvedDepth(nodeID string) int {
+// RootRouteOf returns the enclosing Route for any item (or itself if it is a Route).
+func (nb *Notebook) RootRouteOf(itemID string) *Item {
+	chain := nb.PathToRoot(itemID)
+	if len(chain) == 0 {
+		return nil
+	}
+	return chain[0]
+}
+
+// UnresolvedFlawDepth counts unresolved flaws along the path from itemID up to its Route.
+// A Route itself has depth 0. Resolved or abandoned flaws do not count toward unresolved depth.
+func (nb *Notebook) UnresolvedFlawDepth(itemID string) int {
 	depth := 0
 	visited := make(map[string]bool)
-	cur := nb.FindNode(nodeID)
+	cur := nb.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
-		if cur.Relation == RelationRequires && cur.Status != StatusVerified && cur.Status != StatusClosed {
+		if cur.Kind == KindFlaw && cur.Status != StatusResolved && cur.Status != StatusAbandoned {
 			depth++
 		}
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindNode(cur.ParentID)
+		cur = nb.FindItem(cur.ParentID)
 	}
 	return depth
 }
 
-// SubtreeRunCount returns the total number of runs on nodeID and all its descendants.
-func (nb *Notebook) SubtreeRunCount(nodeID string) int {
-	n := nb.FindNode(nodeID)
-	if n == nil {
+// SubtreeRunCount returns the total number of runs on itemID and all its descendants.
+func (nb *Notebook) SubtreeRunCount(itemID string) int {
+	it := nb.FindItem(itemID)
+	if it == nil {
 		return 0
 	}
-	total := len(n.Runs)
-	for _, ch := range nb.ChildrenOf(n.ID) {
+	total := len(it.Runs)
+	for _, ch := range nb.ChildrenOf(it.ID) {
 		total += nb.SubtreeRunCount(ch.ID)
 	}
 	return total
 }
 
-// SubtreeDescendantCount returns the total number of descendants under nodeID.
-func (nb *Notebook) SubtreeDescendantCount(nodeID string) int {
-	n := nb.FindNode(nodeID)
-	if n == nil {
+// SubtreeDescendantCount returns the total number of descendant flaws under itemID.
+func (nb *Notebook) SubtreeDescendantCount(itemID string) int {
+	it := nb.FindItem(itemID)
+	if it == nil {
 		return 0
 	}
 	total := 0
-	for _, ch := range nb.ChildrenOf(n.ID) {
+	for _, ch := range nb.ChildrenOf(it.ID) {
 		total += 1 + nb.SubtreeDescendantCount(ch.ID)
 	}
 	return total
 }
 
-// SubtreeMaxUnresolvedDepth returns the maximum unresolved prerequisite depth
-// among active/paused descendants of nodeID.
-func (nb *Notebook) SubtreeMaxUnresolvedDepth(nodeID string) int {
-	n := nb.FindNode(nodeID)
-	if n == nil {
+// SubtreeMaxUnresolvedDepth returns the maximum unresolved flaw depth among live descendants.
+func (nb *Notebook) SubtreeMaxUnresolvedDepth(itemID string) int {
+	it := nb.FindItem(itemID)
+	if it == nil {
 		return 0
 	}
 	best := 0
-	if n.Status == StatusActive || n.Status == StatusPaused {
-		best = nb.UnresolvedDepth(n.ID)
+	if it.Status == StatusActive || it.Status == StatusPaused || it.Status == StatusCandidate {
+		best = nb.UnresolvedFlawDepth(it.ID)
 	}
-	for _, ch := range nb.ChildrenOf(n.ID) {
+	for _, ch := range nb.ChildrenOf(it.ID) {
 		if d := nb.SubtreeMaxUnresolvedDepth(ch.ID); d > best {
 			best = d
 		}
@@ -155,10 +172,10 @@ func (nb *Notebook) SubtreeMaxUnresolvedDepth(nodeID string) int {
 	return best
 }
 
-// IsAncestor reports whether candidateAncestorID is a strict ancestor of nodeID.
-func (nb *Notebook) IsAncestor(candidateAncestorID, nodeID string) bool {
-	target := nb.FindNode(candidateAncestorID)
-	cur := nb.FindNode(nodeID)
+// IsAncestor reports whether candidateAncestorID is a strict ancestor of itemID.
+func (nb *Notebook) IsAncestor(candidateAncestorID, itemID string) bool {
+	target := nb.FindItem(candidateAncestorID)
+	cur := nb.FindItem(itemID)
 	if target == nil || cur == nil {
 		return false
 	}
@@ -168,23 +185,40 @@ func (nb *Notebook) IsAncestor(candidateAncestorID, nodeID string) bool {
 		if cur.ParentID == target.ID {
 			return true
 		}
-		cur = nb.FindNode(cur.ParentID)
+		cur = nb.FindItem(cur.ParentID)
 	}
 	return false
 }
 
-// BlockedNodes returns all non-closed nodes currently requiring an explicit decision.
-func (nb *Notebook) BlockedNodes() []*Node {
-	var out []*Node
-	for _, n := range nb.Nodes {
-		if n.ReviewRequired && n.Status != StatusClosed {
-			out = append(out, n)
+// IsEffectivelyAbandoned reports whether itemID itself or any of its ancestors is abandoned.
+func (nb *Notebook) IsEffectivelyAbandoned(itemID string) bool {
+	visited := make(map[string]bool)
+	cur := nb.FindItem(itemID)
+	for cur != nil && !visited[cur.ID] {
+		visited[cur.ID] = true
+		if cur.Status == StatusAbandoned {
+			return true
+		}
+		if cur.ParentID == "" {
+			break
+		}
+		cur = nb.FindItem(cur.ParentID)
+	}
+	return false
+}
+
+// BlockedItems returns all live items currently requiring an explicit decision.
+func (nb *Notebook) BlockedItems() []*Item {
+	var out []*Item
+	for _, it := range nb.Items {
+		if it.ReviewRequired && !nb.IsEffectivelyAbandoned(it.ID) {
+			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// NormalizeTag normalizes user-provided tag aliases.
+// NormalizeTag normalizes tag aliases.
 func NormalizeTag(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "none", "clear":
@@ -212,20 +246,19 @@ func NormalizeEffect(raw string) (string, error) {
 	}
 }
 
-type AddOptions struct {
+type AddRouteOptions struct {
 	Title     string
-	UnderID   string
-	RevisesID string
+	Solves    string // What flaw/dead-end of prior routes this route aims to avoid
+	EndToEnd  string // How this route connects back to the Goal (optional; empty marks it as prototype)
 	Tag       string
 	TagWhy    string
-	Impact    string
-	NoFocus   bool // when true, keep current focus instead of switching to the new node
+	Candidate bool // When true, register as candidate route without taking focus
 }
 
-func (nb *Notebook) AddNode(opts AddOptions) (*Node, error) {
+func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
-		return nil, fmt.Errorf("假设内容不能为空")
+		return nil, fmt.Errorf("技术路线名称不能为空")
 	}
 	tag, err := NormalizeTag(opts.Tag)
 	if err != nil {
@@ -235,87 +268,118 @@ func (nb *Notebook) AddNode(opts AddOptions) (*Node, error) {
 		return nil, fmt.Errorf("标注 %s 时请通过 --why 说明一句理由，避免后期变成过时标签", tag)
 	}
 
-	var revisesID string
-	if strings.TrimSpace(opts.RevisesID) != "" {
-		rev := nb.FindNode(opts.RevisesID)
-		if rev == nil {
-			return nil, fmt.Errorf("未找到要修订的节点 %q", opts.RevisesID)
+	solves := strings.TrimSpace(opts.Solves)
+	e2e := strings.TrimSpace(opts.EndToEnd)
+
+	// Guardrail against escaping a blocked/max-depth flaw chain by simply renaming a new route:
+	// when a branch is blocked or at max depth, opening a new active route requires stating what flaw it solves.
+	blocked := nb.BlockedItems()
+	focusAtMaxDepth := false
+	if focus := nb.FindItem(nb.FocusID); focus != nil && focus.Status == StatusActive {
+		if nb.UnresolvedFlawDepth(focus.ID) >= nb.Config.MaxDepth {
+			focusAtMaxDepth = true
 		}
-		revisesID = rev.ID
 	}
-
-	relation := RelationTests
-	parentID := ""
-
-	if strings.TrimSpace(opts.UnderID) != "" {
-		parent := nb.FindNode(opts.UnderID)
-		if parent == nil {
-			return nil, fmt.Errorf("未找到父节点 %q", opts.UnderID)
+	if !opts.Candidate && (len(blocked) > 0 || focusAtMaxDepth) && solves == "" {
+		trigger := nb.FocusID
+		if len(blocked) > 0 {
+			trigger = blocked[0].ID
 		}
-		if parent.Status == StatusClosed {
-			return nil, fmt.Errorf("父节点 %s 已关闭，无法在其下继续派生前提", parent.ID)
-		}
-		if parent.ReviewRequired {
-			return nil, &GateError{
-				Code:    "REVIEW_REQUIRED",
-				NodeID:  parent.ID,
-				Message: fmt.Sprintf("门禁拦截：%s 当前处于待表态状态（%s），禁止继续向下派生前提", parent.ID, parent.ReviewReason),
-				Hint:    fmt.Sprintf("请先显式决策：expnote decide %s <continue|pivot|backtrack|close> --reason \"...\"", parent.ID),
-			}
-		}
-		projectedDepth := nb.UnresolvedDepth(parent.ID) + 1
-		if projectedDepth > nb.Config.MaxDepth {
-			return nil, &GateError{
-				Code:    "DEPTH_EXCEEDED",
-				NodeID:  parent.ID,
-				Message: fmt.Sprintf("门禁拦截：在 %s 下新增前提将使未解决前提深度达到 %d（上限 %d），禁止继续向下派生", parent.ID, projectedDepth, nb.Config.MaxDepth),
-				Hint:    fmt.Sprintf("请先返回上层重审或切换方向：expnote decide %s <backtrack|pivot|close> --reason \"...\"，或先验证上层某个前提", parent.ID),
-			}
-		}
-		relation = RelationRequires
-		parentID = parent.ID
-	} else {
-		// Adding directly under the root goal: if a branch is currently blocked or at max depth,
-		// require an explicit --impact statement to prevent renaming/re-rooting evasion.
-		blocked := nb.BlockedNodes()
-		focusAtMaxDepth := false
-		if focus := nb.FindNode(nb.FocusID); focus != nil && focus.Status == StatusActive {
-			if nb.UnresolvedDepth(focus.ID) >= nb.Config.MaxDepth {
-				focusAtMaxDepth = true
-			}
-		}
-		if (len(blocked) > 0 || focusAtMaxDepth) && strings.TrimSpace(opts.Impact) == "" {
-			trigger := nb.FocusID
-			if len(blocked) > 0 {
-				trigger = blocked[0].ID
-			}
-			return nil, &GateError{
-				Code:    "IMPACT_REQUIRED",
-				NodeID:  trigger,
-				Message: fmt.Sprintf("门禁拦截：当前存在待表态/已满深度分支（%s），直接往主目标下新增假设必须通过 --impact 说明不同结果将如何改变对主目标的判断", trigger),
-				Hint:    "示例：expnote add \"...\" --impact \"若失败则排除初始化因素，直接切去验证数据配比\"",
-			}
+		return nil, &GateError{
+			Code:    "SOLVES_REQUIRED",
+			ItemID:  trigger,
+			Message: fmt.Sprintf("门禁拦截：当前存在待表态/满深度攻关分支（%s），直接另开新路线必须通过 --solves 说明它如何绕开当前矛盾", trigger),
+			Hint:    "示例：expnote route \"新路线\" --solves \"绕开 R2 固定二阶统计吃不下未知结构的死结\" --e2e \"...\"",
 		}
 	}
 
-	var id string
-	if relation == RelationTests {
-		nb.NextHSeq++
-		id = fmt.Sprintf("H%d", nb.NextHSeq)
-	} else {
-		nb.NextPSeq++
-		id = fmt.Sprintf("P%d", nb.NextPSeq)
+	nb.NextRSeq++
+	status := StatusActive
+	if opts.Candidate {
+		status = StatusCandidate
 	}
-
 	now := time.Now().UTC()
-	node := &Node{
-		ID:             id,
+	it := &Item{
+		ID:             fmt.Sprintf("R%d", nb.NextRSeq),
+		Kind:           KindRoute,
 		Title:          title,
-		ParentID:       parentID,
-		Relation:       relation,
-		RevisesID:      revisesID,
 		OriginID:       nb.FocusID,
-		Impact:         strings.TrimSpace(opts.Impact),
+		Solves:         solves,
+		EndToEnd:       e2e,
+		Status:         status,
+		Tag:            tag,
+		TagWhy:         strings.TrimSpace(opts.TagWhy),
+		LastTouchedRun: nb.TotalRuns,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	nb.Items = append(nb.Items, it)
+	if !opts.Candidate || nb.FocusID == "" {
+		nb.FocusID = it.ID
+	}
+	return it, nil
+}
+
+type AddFlawOptions struct {
+	Title   string
+	UnderID string
+	Tag     string
+	TagWhy  string
+	NoFocus bool
+}
+
+func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
+	title := strings.TrimSpace(opts.Title)
+	if title == "" {
+		return nil, fmt.Errorf("核心矛盾/攻关内容不能为空")
+	}
+	tag, err := NormalizeTag(opts.Tag)
+	if err != nil {
+		return nil, err
+	}
+	if tag != TagNone && strings.TrimSpace(opts.TagWhy) == "" {
+		return nil, fmt.Errorf("标注 %s 时请通过 --why 说明一句理由", tag)
+	}
+
+	parent := nb.FindItem(opts.UnderID)
+	if parent == nil {
+		return nil, fmt.Errorf("未找到所属路线或上层矛盾 %q（请通过 --under R#|F# 指定）", opts.UnderID)
+	}
+	if nb.IsEffectivelyAbandoned(parent.ID) {
+		return nil, fmt.Errorf("%s 所属路线或节点已排除/放弃，不能继续在其下派生子矛盾", parent.ID)
+	}
+	if parent.ReviewRequired {
+		return nil, &GateError{
+			Code:    "REVIEW_REQUIRED",
+			ItemID:  parent.ID,
+			Message: fmt.Sprintf("门禁拦截：%s 当前处于待表态状态（%s），禁止继续向下派生子矛盾", parent.ID, parent.ReviewReason),
+			Hint:    fmt.Sprintf("请先显式决策：expnote decide %s <continue|switch|backtrack|abandon> ...", parent.ID),
+		}
+	}
+
+	projectedDepth := nb.UnresolvedFlawDepth(parent.ID) + 1
+	if projectedDepth > nb.Config.MaxDepth {
+		route := nb.RootRouteOf(parent.ID)
+		routeID := parent.ID
+		if route != nil {
+			routeID = route.ID
+		}
+		return nil, &GateError{
+			Code:    "DEPTH_EXCEEDED",
+			ItemID:  parent.ID,
+			Message: fmt.Sprintf("门禁拦截：在 %s 下新增子矛盾将使路线 %s 的补丁/矛盾深度达到 %d（上限 %d），禁止继续向下打补丁", parent.ID, routeID, projectedDepth, nb.Config.MaxDepth),
+			Hint:    fmt.Sprintf("请抬头判断该矛盾是否属于 %s 的本质死结：expnote decide %s abandon --lesson \"...\" 换路线，或 expnote decide %s backtrack --to ... 退回上层", routeID, routeID, parent.ID),
+		}
+	}
+
+	nb.NextFSeq++
+	now := time.Now().UTC()
+	it := &Item{
+		ID:             fmt.Sprintf("F%d", nb.NextFSeq),
+		Kind:           KindFlaw,
+		Title:          title,
+		ParentID:       parent.ID,
+		OriginID:       nb.FocusID,
 		Status:         StatusActive,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -323,40 +387,40 @@ func (nb *Notebook) AddNode(opts AddOptions) (*Node, error) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	nb.Nodes = append(nb.Nodes, node)
+	nb.Items = append(nb.Items, it)
 	if !opts.NoFocus || nb.FocusID == "" {
-		nb.FocusID = node.ID
+		nb.FocusID = it.ID
 	}
-	return node, nil
+	return it, nil
 }
 
 type LogOptions struct {
-	NodeID  string
+	ItemID  string
 	Summary string
 	Effect  string
-	Verify  bool
+	Resolve bool
 }
 
 type LogResult struct {
-	Node            *Node
+	Item            *Item
 	Run             Run
 	TriggeredReview bool
 }
 
 func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
-	node := nb.FindNode(opts.NodeID)
-	if node == nil {
-		return nil, fmt.Errorf("未找到节点 %q", opts.NodeID)
+	it := nb.FindItem(opts.ItemID)
+	if it == nil {
+		return nil, fmt.Errorf("未找到路线或矛盾 %q", opts.ItemID)
 	}
-	if node.Status == StatusClosed {
-		return nil, fmt.Errorf("节点 %s 已关闭，不能继续记录实验", node.ID)
+	if nb.IsEffectivelyAbandoned(it.ID) {
+		return nil, fmt.Errorf("%s 所属路线或节点已排除/放弃，不能继续记录实验", it.ID)
 	}
-	if node.ReviewRequired {
+	if it.ReviewRequired {
 		return nil, &GateError{
 			Code:    "REVIEW_REQUIRED",
-			NodeID:  node.ID,
-			Message: fmt.Sprintf("门禁拦截：%s 当前处于待表态状态（%s），请先显式决策后再继续记录", node.ID, node.ReviewReason),
-			Hint:    fmt.Sprintf("可执行：expnote decide %s <continue|pivot|backtrack|close> --reason \"...\"", node.ID),
+			ItemID:  it.ID,
+			Message: fmt.Sprintf("门禁拦截：%s 当前处于待表态状态（%s），请先显式决策后再继续记录", it.ID, it.ReviewReason),
+			Hint:    fmt.Sprintf("可执行：expnote decide %s <continue|switch|backtrack|abandon> ...", it.ID),
 		}
 	}
 	summary := strings.TrimSpace(opts.Summary)
@@ -367,8 +431,8 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.Verify && effect != EffectSupport {
-		return nil, fmt.Errorf("--verify 只能与 --effect support 搭配使用（不能把未支持或反驳的实验标为已验证）")
+	if opts.Resolve && effect != EffectSupport {
+		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
 	}
 
 	now := time.Now().UTC()
@@ -377,66 +441,67 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		Seq:       nb.TotalRuns,
 		Summary:   summary,
 		Effect:    effect,
-		Verified:  opts.Verify,
+		Resolved:  opts.Resolve,
 		CreatedAt: now,
 	}
-	node.Runs = append(node.Runs, run)
-	node.LastTouchedRun = nb.TotalRuns
-	node.UpdatedAt = now
-	if node.Status == StatusPaused {
-		node.Status = StatusActive
+	it.Runs = append(it.Runs, run)
+	it.LastTouchedRun = nb.TotalRuns
+	it.UpdatedAt = now
+	if it.Status == StatusPaused || it.Status == StatusCandidate {
+		it.Status = StatusActive
 	}
-	nb.FocusID = node.ID
+	nb.FocusID = it.ID
 
-	if node.ParentID == "" && (effect != EffectInconclusive || opts.Verify) {
+	// Direct runs on a Route (end-to-end toward Goal) advance Goal evidence when decisive.
+	if it.Kind == KindRoute && (effect != EffectInconclusive || opts.Resolve) {
 		nb.LastGoalMove = nb.TotalRuns
 	}
 
 	triggered := false
 	switch effect {
 	case EffectSupport:
-		node.StallCount = 0
-		if opts.Verify {
-			node.Status = StatusVerified
-			node.ApprovedBudget = 0
-			node.StopIf = ""
-			node.ReviewRequired = false
-			node.ReviewReason = ""
-		} else if node.ApprovedBudget > 0 {
-			node.ApprovedBudget--
-			if node.ApprovedBudget == 0 {
-				node.ReviewRequired = true
-				node.ReviewReason = fmt.Sprintf("续期预算已用尽且仍未验证收口（原定止损条件：%s）", node.StopIf)
+		it.StallCount = 0
+		if opts.Resolve {
+			it.Status = StatusResolved
+			it.ApprovedBudget = 0
+			it.StopIf = ""
+			it.ReviewRequired = false
+			it.ReviewReason = ""
+		} else if it.ApprovedBudget > 0 {
+			it.ApprovedBudget--
+			if it.ApprovedBudget == 0 {
+				it.ReviewRequired = true
+				it.ReviewReason = fmt.Sprintf("续期预算已用尽仍未解决收口（原定止损条件：%s）", it.StopIf)
 				triggered = true
 			}
 		}
 	case EffectRefute, EffectInconclusive:
-		node.StallCount++
-		if node.ApprovedBudget > 0 {
-			node.ApprovedBudget--
-			if node.ApprovedBudget == 0 {
-				node.ReviewRequired = true
-				node.ReviewReason = fmt.Sprintf("续期预算已用尽（原定止损条件：%s）", node.StopIf)
+		it.StallCount++
+		if it.ApprovedBudget > 0 {
+			it.ApprovedBudget--
+			if it.ApprovedBudget == 0 {
+				it.ReviewRequired = true
+				it.ReviewReason = fmt.Sprintf("续期预算已用尽（原定止损条件：%s）", it.StopIf)
 				triggered = true
 			}
-		} else if node.StallCount >= nb.Config.MaxStall {
-			node.ReviewRequired = true
-			node.ReviewReason = fmt.Sprintf("连续 %d 次实验无正向推进（阈值 %d）", node.StallCount, nb.Config.MaxStall)
+		} else if it.StallCount >= nb.Config.MaxStall {
+			it.ReviewRequired = true
+			it.ReviewReason = fmt.Sprintf("连续 %d 次实验无正向推进（阈值 %d）", it.StallCount, nb.Config.MaxStall)
 			triggered = true
 		}
 	}
 
 	return &LogResult{
-		Node:            node,
+		Item:            it,
 		Run:             run,
 		TriggeredReview: triggered,
 	}, nil
 }
 
-func (nb *Notebook) TagNode(nodeID, rawTag, why string) (*Node, error) {
-	node := nb.FindNode(nodeID)
-	if node == nil {
-		return nil, fmt.Errorf("未找到节点 %q", nodeID)
+func (nb *Notebook) TagItem(itemID, rawTag, why string) (*Item, error) {
+	it := nb.FindItem(itemID)
+	if it == nil {
+		return nil, fmt.Errorf("未找到路线或矛盾 %q", itemID)
 	}
 	tag, err := NormalizeTag(rawTag)
 	if err != nil {
@@ -446,33 +511,46 @@ func (nb *Notebook) TagNode(nodeID, rawTag, why string) (*Node, error) {
 	if tag != TagNone && trimmedWhy == "" {
 		return nil, fmt.Errorf("标注 %s 时必须通过 --why 写明一句理由", tag)
 	}
-	node.Tag = tag
+	it.Tag = tag
 	if tag == TagNone {
-		node.TagWhy = ""
+		it.TagWhy = ""
 	} else {
-		node.TagWhy = trimmedWhy
+		it.TagWhy = trimmedWhy
 	}
-	node.UpdatedAt = time.Now().UTC()
-	return node, nil
+	it.UpdatedAt = time.Now().UTC()
+	return it, nil
 }
 
 type DecideOptions struct {
-	NodeID   string
+	ItemID   string
 	Action   string
 	TargetID string
 	Budget   int
 	StopIf   string
 	Reason   string
+	Lesson   string
 }
 
 func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
-	node := nb.FindNode(opts.NodeID)
-	if node == nil {
-		return nil, fmt.Errorf("未找到节点 %q", opts.NodeID)
+	it := nb.FindItem(opts.ItemID)
+	if it == nil {
+		return nil, fmt.Errorf("未找到路线或矛盾 %q", opts.ItemID)
 	}
-	action := strings.ToLower(strings.TrimSpace(opts.Action))
+	action := normalizeDecisionAction(opts.Action)
 	reason := strings.TrimSpace(opts.Reason)
-	if reason == "" {
+	lesson := strings.TrimSpace(opts.Lesson)
+	if action == DecisionAbandon {
+		// For abandon, --lesson is required; --reason defaults to --lesson if omitted.
+		if lesson == "" {
+			lesson = reason
+		}
+		if lesson == "" {
+			return nil, fmt.Errorf("排除路线/放弃攻关必须通过 --lesson 写明死因教训（避免日后重复踩坑）")
+		}
+		if reason == "" {
+			reason = lesson
+		}
+	} else if reason == "" {
 		return nil, fmt.Errorf("显式决策必须通过 --reason 说明理由")
 	}
 
@@ -482,8 +560,8 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 
 	switch action {
 	case DecisionContinue:
-		if node.Status == StatusClosed {
-			return nil, fmt.Errorf("节点 %s 已关闭，不能选择 continue", node.ID)
+		if it.Status == StatusAbandoned {
+			return nil, fmt.Errorf("%s 已排除/放弃，不能选择 continue", it.ID)
 		}
 		if opts.Budget < 1 || opts.Budget > MaxContinueBudget {
 			return nil, fmt.Errorf("continue 必须指定 --budget 1..%d（小步续期，到期复审）", MaxContinueBudget)
@@ -493,87 +571,88 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 			return nil, fmt.Errorf("continue 必须通过 --stop-if 写明可证伪止损条件")
 		}
 		budget = opts.Budget
-		node.Status = StatusActive
-		node.ReviewRequired = false
-		node.ReviewReason = ""
-		node.ApprovedBudget = budget
-		node.StopIf = stopIf
-		nb.FocusID = node.ID
+		it.Status = StatusActive
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = budget
+		it.StopIf = stopIf
+		nb.FocusID = it.ID
 
-	case DecisionPivot:
-		target := nb.FindNode(opts.TargetID)
+	case DecisionSwitch:
+		target := nb.FindItem(opts.TargetID)
 		if target == nil {
-			return nil, fmt.Errorf("pivot 必须通过 --to 指定有效的目标节点 ID")
+			return nil, fmt.Errorf("switch 必须通过 --to 指定有效的目标路线或矛盾 ID")
 		}
-		if target.ID == node.ID {
-			return nil, fmt.Errorf("pivot 目标不能是当前节点本身")
+		if target.ID == it.ID {
+			return nil, fmt.Errorf("switch 目标不能是当前节点本身")
 		}
-		if target.Status == StatusClosed {
-			return nil, fmt.Errorf("目标节点 %s 已关闭，无法切换过去", target.ID)
+		if target.Status == StatusAbandoned {
+			return nil, fmt.Errorf("目标 %s 已排除/放弃，无法切换过去", target.ID)
 		}
 		targetID = target.ID
-		node.ReviewRequired = false
-		node.ReviewReason = ""
-		node.ApprovedBudget = 0
-		if node.Status == StatusActive {
-			node.Status = StatusPaused
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = 0
+		if it.Status == StatusActive {
+			it.Status = StatusPaused
 		}
-		if target.Status == StatusPaused {
+		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive
 		}
 		nb.FocusID = target.ID
 
 	case DecisionBacktrack:
-		target := nb.FindNode(opts.TargetID)
+		target := nb.FindItem(opts.TargetID)
 		if target == nil {
-			return nil, fmt.Errorf("backtrack 必须通过 --to 指定有效的上层节点 ID")
+			return nil, fmt.Errorf("backtrack 必须通过 --to 指定有效的上层路线或矛盾 ID")
 		}
-		if !nb.IsAncestor(target.ID, node.ID) {
-			return nil, fmt.Errorf("节点 %s 不是 %s 的上层祖先；若想切到其他分支请使用 pivot", target.ID, node.ID)
+		if !nb.IsAncestor(target.ID, it.ID) {
+			return nil, fmt.Errorf("%s 不是 %s 的上层祖先；若想切到其他路线请使用 switch", target.ID, it.ID)
 		}
-		if target.Status == StatusClosed {
-			return nil, fmt.Errorf("目标祖先节点 %s 已关闭", target.ID)
+		if target.Status == StatusAbandoned {
+			return nil, fmt.Errorf("上层节点 %s 已排除/放弃", target.ID)
 		}
 		targetID = target.ID
-		node.ReviewRequired = false
-		node.ReviewReason = ""
-		node.ApprovedBudget = 0
-		if node.Status == StatusActive {
-			node.Status = StatusPaused
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = 0
+		if it.Status == StatusActive {
+			it.Status = StatusPaused
 		}
-		if target.Status == StatusPaused {
+		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive
 		}
 		nb.FocusID = target.ID
 
-	case DecisionClose:
-		node.Status = StatusClosed
-		node.ReviewRequired = false
-		node.ReviewReason = ""
-		node.ApprovedBudget = 0
-		node.StopIf = ""
-		if nb.FocusID == node.ID {
-			// Move focus to nearest non-closed ancestor, or empty.
+	case DecisionAbandon:
+		it.Status = StatusAbandoned
+		it.Lesson = lesson
+		it.ReviewRequired = false
+		it.ReviewReason = ""
+		it.ApprovedBudget = 0
+		it.StopIf = ""
+		// Clear focus if focus was on this item or any descendant of it.
+		if nb.FocusID == it.ID || nb.IsAncestor(it.ID, nb.FocusID) {
 			nb.FocusID = ""
-			parent := nb.FindNode(node.ParentID)
+			parent := nb.FindItem(it.ParentID)
 			for parent != nil {
-				if parent.Status != StatusClosed {
+				if parent.Status != StatusAbandoned {
 					nb.FocusID = parent.ID
 					break
 				}
-				parent = nb.FindNode(parent.ParentID)
+				parent = nb.FindItem(parent.ParentID)
 			}
 		}
 
 	default:
-		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | pivot | backtrack | close", opts.Action)
+		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | switch | backtrack | abandon", opts.Action)
 	}
 
 	now := time.Now().UTC()
-	node.UpdatedAt = now
+	it.UpdatedAt = now
 	dec := &Decision{
 		Seq:       len(nb.Decisions) + 1,
-		NodeID:    node.ID,
+		ItemID:    it.ID,
 		Action:    action,
 		TargetID:  targetID,
 		Budget:    budget,
@@ -585,33 +664,53 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 	return dec, nil
 }
 
+func normalizeDecisionAction(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "continue":
+		return DecisionContinue
+	case "switch", "pivot":
+		return DecisionSwitch
+	case "backtrack":
+		return DecisionBacktrack
+	case "abandon", "close", "deadend":
+		return DecisionAbandon
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 // Alerts inspects the notebook and returns active structural warnings.
 func (nb *Notebook) Alerts() []Alert {
 	var alerts []Alert
 	hasSevere := false
 
-	for _, n := range nb.Nodes {
-		if n.Status == StatusClosed {
+	for _, it := range nb.Items {
+		if nb.IsEffectivelyAbandoned(it.ID) {
 			continue
 		}
-		if n.ReviewRequired {
+		if it.ReviewRequired {
 			hasSevere = true
 			alerts = append(alerts, Alert{
 				Code:    "REVIEW_REQUIRED",
-				NodeID:  n.ID,
-				Message: fmt.Sprintf("%s 触发审查门禁：%s（请先 expnote decide %s ...）", n.ID, n.ReviewReason, n.ID),
+				ItemID:  it.ID,
+				Message: fmt.Sprintf("%s 触发审查红灯：%s（请先 expnote decide %s ...）", it.ID, it.ReviewReason, it.ID),
 			})
 		}
 	}
 
-	if focus := nb.FindNode(nb.FocusID); focus != nil && focus.Status == StatusActive {
-		depth := nb.UnresolvedDepth(focus.ID)
+	if focus := nb.FindItem(nb.FocusID); focus != nil && focus.Status == StatusActive {
+		depth := nb.UnresolvedFlawDepth(focus.ID)
 		if depth >= nb.Config.MaxDepth {
 			hasSevere = true
+			route := nb.RootRouteOf(focus.ID)
+			routeID := focus.ID
+			if route != nil {
+				routeID = route.ID
+			}
 			alerts = append(alerts, Alert{
 				Code:    "DEPTH_LIMIT",
-				NodeID:  focus.ID,
-				Message: fmt.Sprintf("当前焦点 %s 未解决前提深度已达上限 %d/%d，禁止继续向下派生新前提", focus.ID, depth, nb.Config.MaxDepth),
+				ItemID:  focus.ID,
+				Message: fmt.Sprintf("路线 %s 的未解决矛盾深度已达上限 %d/%d（当前 %s），禁止继续打下层补丁，请判断该矛盾能否收口或换路线", routeID, depth, nb.Config.MaxDepth, focus.ID),
 			})
 		}
 	}
@@ -621,25 +720,25 @@ func (nb *Notebook) Alerts() []Alert {
 		if sinceGoal >= nb.Config.MaxStall*2 {
 			alerts = append(alerts, Alert{
 				Code:    "GOAL_DRIFT",
-				NodeID:  nb.FocusID,
-				Message: fmt.Sprintf("已连续 %d 轮实验未改变任何主假设证据，建议抬头重新审视主目标", sinceGoal),
+				ItemID:  nb.FocusID,
+				Message: fmt.Sprintf("已连续 %d 轮实验未在路线端到端层更新主目标证据，请核对当前局部攻关是否仍服务总目标", sinceGoal),
 			})
 		}
 	}
 
-	for _, n := range nb.Nodes {
-		if n.Status == StatusClosed || n.Status == StatusVerified {
+	for _, it := range nb.Items {
+		if nb.IsEffectivelyAbandoned(it.ID) || it.Status == StatusResolved {
 			continue
 		}
-		if n.Tag != TagPotential || n.ID == nb.FocusID {
+		if it.Tag != TagPotential || it.ID == nb.FocusID {
 			continue
 		}
-		idle := nb.TotalRuns - n.LastTouchedRun
+		idle := nb.TotalRuns - it.LastTouchedRun
 		if idle >= nb.Config.StalePotential || (hasSevere && idle >= 1) {
 			alerts = append(alerts, Alert{
 				Code:    "STALE_POTENTIAL",
-				NodeID:  n.ID,
-				Message: fmt.Sprintf("高潜力方向 %s「%s」已搁置 %d 轮（理由：%s）", n.ID, n.Title, idle, n.TagWhy),
+				ItemID:  it.ID,
+				Message: fmt.Sprintf("高潜力方向 %s「%s」已搁置 %d 轮（理由：%s）", it.ID, it.Title, idle, it.TagWhy),
 			})
 		}
 	}

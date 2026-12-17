@@ -40,8 +40,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdInit(filePath, subArgs, stdout, stderr)
 	case "status", "st":
 		return cmdStatus(filePath, subArgs, stdout, stderr)
-	case "add":
-		return cmdAdd(filePath, subArgs, stdout, stderr)
+	case "route":
+		return cmdRoute(filePath, subArgs, stdout, stderr)
+	case "flaw":
+		return cmdFlaw(filePath, subArgs, stdout, stderr)
 	case "log":
 		return cmdLog(filePath, subArgs, stdout, stderr)
 	case "tag":
@@ -52,7 +54,6 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdShow(filePath, subArgs, stdout, stderr)
 	default:
 		if strings.HasPrefix(sub, "-") {
-			// Allow `expnote --check` shorthand for `expnote status --check`.
 			return cmdStatus(filePath, rest, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "未知命令 %q，运行 expnote help 查看用法\n", sub)
@@ -97,7 +98,7 @@ func extractGlobalFileFlag(args []string) (string, []string, error) {
 }
 
 // reorderArgs moves known flags before positional arguments so Go's flag.FlagSet
-// accepts flags written after positional args (e.g. `expnote add "foo" --under H1`).
+// accepts flags written after positional args.
 func reorderArgs(args []string, boolFlags, valueFlags map[string]bool) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
@@ -137,8 +138,8 @@ func reorderArgs(args []string, boolFlags, valueFlags map[string]bool) []string 
 func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "未解决前提链最大深度")
-	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同分支连续无进展告警阈值")
+	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "单条路线上未解决矛盾/补丁链最大深度")
+	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同节点连续无进展告警阈值")
 	stalePotential := fs.Int("stale-potential", store.DefaultStalePotential, "高潜力方向搁置提醒轮数")
 	force := fs.Bool("force", false, "若已存在笔记本则覆盖重建")
 
@@ -190,19 +191,18 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "存在严重门禁告警时返回退出码 2")
-	all := fs.Bool("all", false, "展开已关闭分支的子前提")
+	all := fs.Bool("all", false, "展开已排除路线和已放弃矛盾的历史子树")
 
 	ordered := reorderArgs(args, map[string]bool{"check": true, "all": true, "h": true, "help": true}, nil)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	_, nb, err := loadNotebook(filePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	_ = path
 	RenderOverviewWithOptions(stdout, nb, RenderOptions{ExpandClosed: *all})
 	if *check {
 		for _, a := range nb.Alerts() {
@@ -214,26 +214,25 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func cmdAdd(filePath string, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("route", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	under := fs.String("under", "", "挂载到某节点下作为必要前提 (requires)")
-	revises := fs.String("revises", "", "标注修订自哪个旧假设")
+	solves := fs.String("solves", "", "绕开哪条旧路线的什么核心矛盾")
+	e2e := fs.String("e2e", "", "该路线如何端到端接回总目标（留空则标为雏形）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
-	impact := fs.String("impact", "", "不同结果如何改变对主目标的判断")
-	noFocus := fs.Bool("no-focus", false, "仅记录不切换当前焦点")
+	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
-		map[string]bool{"no-focus": true, "h": true, "help": true},
-		map[string]bool{"under": true, "revises": true, "tag": true, "why": true, "impact": true},
+		map[string]bool{"candidate": true, "h": true, "help": true},
+		map[string]bool{"solves": true, "e2e": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote add \"假设内容\" [--under H1] [--tag potential|interesting --why \"...\"] [--impact \"...\"]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -243,14 +242,13 @@ func cmdAdd(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	node, err := nb.AddNode(store.AddOptions{
+	it, err := nb.AddRoute(store.AddRouteOptions{
 		Title:     title,
-		UnderID:   *under,
-		RevisesID: *revises,
+		Solves:    *solves,
+		EndToEnd:  *e2e,
 		Tag:       *tag,
 		TagWhy:    *why,
-		Impact:    *impact,
-		NoFocus:   *noFocus,
+		Candidate: *candidate,
 	})
 	if err != nil {
 		return handleRuleError(err, nb, stdout, stderr)
@@ -259,7 +257,53 @@ func cmdAdd(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	fmt.Fprintf(stdout, "已添加 %s: %s\n\n", node.ID, node.Title)
+	fmt.Fprintf(stdout, "已立路线 %s: %s\n\n", it.ID, it.Title)
+	RenderOverview(stdout, nb)
+	return ExitOK
+}
+
+func cmdFlaw(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("flaw", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	under := fs.String("under", "", "所属路线或上层矛盾 ID (R# 或 F#)")
+	tag := fs.String("tag", "", "标签: potential | interesting")
+	why := fs.String("why", "", "标注高潜力/有趣的理由")
+	noFocus := fs.Bool("no-focus", false, "仅记录不切换当前焦点")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"no-focus": true, "h": true, "help": true},
+		map[string]bool{"under": true, "tag": true, "why": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if title == "" || strings.TrimSpace(*under) == "" {
+		fmt.Fprintln(stderr, "用法: expnote flaw \"核心矛盾或攻关问题\" --under <R#|F#> [--tag potential|interesting --why \"...\"] [--no-focus]")
+		return ExitError
+	}
+
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	it, err := nb.AddFlaw(store.AddFlawOptions{
+		Title:   title,
+		UnderID: *under,
+		Tag:     *tag,
+		TagWhy:  *why,
+		NoFocus: *noFocus,
+	})
+	if err != nil {
+		return handleRuleError(err, nb, stdout, stderr)
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "已记录矛盾 %s (under %s): %s\n\n", it.ID, it.ParentID, it.Title)
 	RenderOverview(stdout, nb)
 	return ExitOK
 }
@@ -267,12 +311,12 @@ func cmdAdd(filePath string, args []string, stdout, stderr io.Writer) int {
 func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("log", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	effect := fs.String("effect", "", "对假设的证据效应: support | refute | inconclusive")
-	verify := fs.Bool("verify", false, "本次证据已足够验证该假设/前提（仅配合 support）")
+	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
+	resolve := fs.Bool("resolve", false, "标记该矛盾已解决或该路线已跑通目标（仅配合 support）")
 	quiet := fs.Bool("quiet", false, "不自动附带打印全局总览")
 
 	ordered := reorderArgs(args,
-		map[string]bool{"verify": true, "quiet": true, "h": true, "help": true},
+		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
 		map[string]bool{"effect": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
@@ -280,10 +324,10 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	pos := fs.Args()
 	if len(pos) < 2 || strings.TrimSpace(*effect) == "" {
-		fmt.Fprintln(stderr, "用法: expnote log <ID> \"做了什么与结果\" --effect support|refute|inconclusive [--verify]")
+		fmt.Fprintln(stderr, "用法: expnote log <R#|F#> \"做了什么与结果\" --effect support|refute|inconclusive [--resolve]")
 		return ExitError
 	}
-	nodeID := pos[0]
+	itemID := pos[0]
 	summary := strings.TrimSpace(strings.Join(pos[1:], " "))
 
 	path, nb, err := loadNotebook(filePath)
@@ -293,10 +337,10 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	res, err := nb.LogRun(store.LogOptions{
-		NodeID:  nodeID,
+		ItemID:  itemID,
 		Summary: summary,
 		Effect:  *effect,
-		Verify:  *verify,
+		Resolve: *resolve,
 	})
 	if err != nil {
 		return handleRuleError(err, nb, stdout, stderr)
@@ -306,13 +350,13 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	verifiedText := ""
-	if res.Run.Verified {
-		verifiedText = " (已标记为 verified)"
+	resolvedText := ""
+	if res.Run.Resolved {
+		resolvedText = " (已标为 resolved)"
 	}
-	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s]%s: %s\n", res.Run.Seq, res.Node.ID, res.Run.Effect, verifiedText, res.Run.Summary)
+	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, resolvedText, res.Run.Summary)
 	if res.TriggeredReview {
-		fmt.Fprintf(stdout, "⚠ %s 已触发审查红灯：%s\n", res.Node.ID, res.Node.ReviewReason)
+		fmt.Fprintf(stdout, "⚠ %s 已触发审查红灯：%s\n", res.Item.ID, res.Item.ReviewReason)
 	}
 	if !*quiet {
 		fmt.Fprintln(stdout)
@@ -338,7 +382,7 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	pos := fs.Args()
 	if len(pos) < 2 {
-		fmt.Fprintln(stderr, "用法: expnote tag <ID> <potential|interesting|none> [--why \"理由\"]")
+		fmt.Fprintln(stderr, "用法: expnote tag <R#|F#> <potential|interesting|none> [--why \"理由\"]")
 		return ExitError
 	}
 
@@ -347,7 +391,7 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	node, err := nb.TagNode(pos[0], pos[1], *why)
+	it, err := nb.TagItem(pos[0], pos[1], *why)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
@@ -356,10 +400,10 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if node.Tag == store.TagNone {
-		fmt.Fprintf(stdout, "已清除 %s 的标签\n\n", node.ID)
+	if it.Tag == store.TagNone {
+		fmt.Fprintf(stdout, "已清除 %s 的标签\n\n", it.ID)
 	} else {
-		fmt.Fprintf(stdout, "已将 %s 标记为 %s（%s）\n\n", node.ID, node.Tag, node.TagWhy)
+		fmt.Fprintf(stdout, "已将 %s 标记为 %s（%s）\n\n", it.ID, it.Tag, it.TagWhy)
 	}
 	RenderOverview(stdout, nb)
 	return ExitOK
@@ -368,21 +412,22 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	to := fs.String("to", "", "pivot 或 backtrack 的目标节点 ID")
+	to := fs.String("to", "", "switch 或 backtrack 的目标节点 ID")
 	budget := fs.Int("budget", 0, "continue 允许追加的实验轮数 (1..5)")
 	stopIf := fs.String("stop-if", "", "continue 承诺的可证伪止损条件")
 	reason := fs.String("reason", "", "本次决策理由")
+	lesson := fs.String("lesson", "", "abandon 排除路线/放弃攻关时必须沉淀的死因教训")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"h": true, "help": true},
-		map[string]bool{"to": true, "budget": true, "stop-if": true, "reason": true},
+		map[string]bool{"to": true, "budget": true, "stop-if": true, "reason": true, "lesson": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	pos := fs.Args()
 	if len(pos) < 2 {
-		fmt.Fprintln(stderr, "用法: expnote decide <ID> <continue|pivot|backtrack|close> [--to <ID>] [--budget N --stop-if \"...\"] --reason \"...\"")
+		fmt.Fprintln(stderr, "用法: expnote decide <R#|F#> <continue|switch|backtrack|abandon> [--to <ID>] [--budget N --stop-if \"...\"] [--lesson \"...\"] [--reason \"...\"]")
 		return ExitError
 	}
 
@@ -392,12 +437,13 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	dec, err := nb.Decide(store.DecideOptions{
-		NodeID:   pos[0],
+		ItemID:   pos[0],
 		Action:   pos[1],
 		TargetID: *to,
 		Budget:   *budget,
 		StopIf:   *stopIf,
 		Reason:   *reason,
+		Lesson:   *lesson,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
@@ -407,7 +453,7 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	fmt.Fprintf(stdout, "已记录决策 #%d: %s -> %s", dec.Seq, dec.NodeID, dec.Action)
+	fmt.Fprintf(stdout, "已记录决策 #%d: %s -> %s", dec.Seq, dec.ItemID, dec.Action)
 	if dec.TargetID != "" {
 		fmt.Fprintf(stdout, " (目标 %s)", dec.TargetID)
 	}
@@ -421,7 +467,7 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 
 func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote show <ID>")
+		fmt.Fprintln(stderr, "用法: expnote show <R#|F#>")
 		return ExitError
 	}
 	_, nb, err := loadNotebook(filePath)
@@ -429,12 +475,12 @@ func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	node := nb.FindNode(args[0])
-	if node == nil {
-		fmt.Fprintf(stderr, "错误: 未找到节点 %q\n", args[0])
+	it := nb.FindItem(args[0])
+	if it == nil {
+		fmt.Fprintf(stderr, "错误: 未找到路线或矛盾 %q\n", args[0])
 		return ExitError
 	}
-	RenderNodeDetail(stdout, nb, node)
+	RenderItemDetail(stdout, nb, it)
 	return ExitOK
 }
 
@@ -463,28 +509,33 @@ func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) in
 }
 
 func printHelp(w io.Writer) {
-	fmt.Fprint(w, `expnote - 放在实验旁边的科研总览笔记本 CLI
+	fmt.Fprint(w, `expnote - 放在实验旁边的科研路线总览笔记本 CLI
+
+模型: Goal -> Route(R#) -> Flaw(F#) -> Lesson(排除死因)
 
 用法:
-  expnote [--file path]                     查看全局实验总览（等价于 status）
+  expnote [--file path]                     查看一屏科研路线总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
           [--max-depth 3] [--max-stall 3] [--stale-potential 5] [--force]
-  expnote status [--check] [--all]          查看一屏总览（默认折叠已关闭分支；--all 展开，--check 遇严重告警返回退出码 2）
-  expnote add "假设内容"                    添加顶层假设或下层必要前提
-          [--under <ID>] [--revises <ID>]
-          [--tag potential|interesting --why "..."] [--impact "..."] [--no-focus]
-  expnote log <ID> "做了什么与结果"         记录实验证据（自动附带输出全局总览）
-          --effect support|refute|inconclusive [--verify] [--quiet]
-  expnote tag <ID> <potential|interesting|none> [--why "..."]
+  expnote status [--check] [--all]          查看总览（默认折叠已排除路线子树；--all 展开，--check 遇严重告警返回 2）
+  expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
+          [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"]
+          [--tag potential|interesting --why "..."] [--candidate]
+  expnote flaw "核心矛盾或攻关问题" --under <R#|F#>
+          [--tag potential|interesting --why "..."] [--no-focus]
+                                            在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)
+  expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览）
+          --effect support|refute|inconclusive [--resolve] [--quiet]
+  expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
                                             更新高潜力/有趣标记
-  expnote decide <ID> <continue|pivot|backtrack|close> --reason "..."
-          [--to <ID>] [--budget 1..5 --stop-if "..."]
-                                            红灯/深挖时的显式决策出口
-  expnote show <ID>                         查看单节点完整实验与决策历史
+  expnote decide <R#|F#> <continue|switch|backtrack|abandon>
+          [--to <ID>] [--budget 1..5 --stop-if "..."] [--lesson "..."] [--reason "..."]
+                                            红灯/深挖时的显式决策出口（abandon 须写 --lesson 沉淀死因）
+  expnote show <R#|F#>                      查看单条路线或矛盾的完整实验与决策历史
 
 退出码:
   0  正常
   1  参数或读写错误
-  2  触发轻门禁（前提过深 / 连续无进展待表态 / 红灯期新增主假设未写影响）
+  2  触发轻门禁（补丁链过深 / 连续无进展待表态 / 红灯期换路线未写 --solves）
 `)
 }

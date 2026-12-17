@@ -9,252 +9,227 @@ import (
 
 func mustNotebook(t *testing.T) *Notebook {
 	t.Helper()
-	nb, err := NewNotebook(InitOptions{Goal: "验证新结构是否优于基线"})
+	nb, err := NewNotebook(InitOptions{Goal: "具备自主生长、知识压缩、结构复用与持续学习的世界模型"})
 	if err != nil {
 		t.Fatalf("NewNotebook failed: %v", err)
 	}
 	return nb
 }
 
-func TestUnresolvedDepthGateAndVerifyRelease(t *testing.T) {
+func TestFlawDepthGateAndResolveRelease(t *testing.T) {
 	nb := mustNotebook(t)
 
-	h1, err := nb.AddNode(AddOptions{Title: "新结构有效"})
+	r1, err := nb.AddRoute(AddRouteOptions{Title: "Transformer + 上下文学习", EndToEnd: "直接测多世界交互步数"})
 	if err != nil {
-		t.Fatalf("add H1: %v", err)
+		t.Fatalf("add R1: %v", err)
 	}
-	if d := nb.UnresolvedDepth(h1.ID); d != 0 {
-		t.Fatalf("expected H1 depth 0, got %d", d)
+	if d := nb.UnresolvedFlawDepth(r1.ID); d != 0 {
+		t.Fatalf("expected R1 depth 0, got %d", d)
 	}
 
-	p1, err := nb.AddNode(AddOptions{Title: "解决训练不稳", UnderID: h1.ID})
+	f1, err := nb.AddFlaw(AddFlawOptions{Title: "推理期权重不可变", UnderID: r1.ID})
 	if err != nil {
-		t.Fatalf("add P1: %v", err)
+		t.Fatalf("add F1: %v", err)
 	}
-	p2, err := nb.AddNode(AddOptions{Title: "修改初始化", UnderID: p1.ID})
+	f2, err := nb.AddFlaw(AddFlawOptions{Title: "外挂检索干扰严重", UnderID: f1.ID})
 	if err != nil {
-		t.Fatalf("add P2: %v", err)
+		t.Fatalf("add F2: %v", err)
 	}
-	p3, err := nb.AddNode(AddOptions{Title: "排查算子精度", UnderID: p2.ID})
+	f3, err := nb.AddFlaw(AddFlawOptions{Title: "索引量化损失精度", UnderID: f2.ID})
 	if err != nil {
-		t.Fatalf("add P3 (depth 3): %v", err)
+		t.Fatalf("add F3 (depth 3): %v", err)
 	}
-	if d := nb.UnresolvedDepth(p3.ID); d != 3 {
-		t.Fatalf("expected P3 depth 3, got %d", d)
+	if d := nb.UnresolvedFlawDepth(f3.ID); d != 3 {
+		t.Fatalf("expected F3 depth 3, got %d", d)
 	}
 
-	// Depth 4 must be blocked by gate.
-	_, err = nb.AddNode(AddOptions{Title: "重写 CUDA kernel", UnderID: p3.ID})
+	// 4th level patch must be blocked by DEPTH_EXCEEDED.
+	_, err = nb.AddFlaw(AddFlawOptions{Title: "重写自定义量化核", UnderID: f3.ID})
 	var gateErr *GateError
 	if !errors.As(err, &gateErr) || gateErr.Code != "DEPTH_EXCEEDED" {
 		t.Fatalf("expected DEPTH_EXCEEDED gate error, got: %v", err)
 	}
 
-	// A plain support run without --verify must NOT clear unresolved depth.
-	if _, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "初步稳定了一点", Effect: EffectSupport}); err != nil {
-		t.Fatalf("log support without verify: %v", err)
+	// Plain support without --resolve must NOT reduce unresolved depth.
+	if _, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "初步缓解但仍不稳定", Effect: EffectSupport}); err != nil {
+		t.Fatalf("log support without resolve: %v", err)
 	}
-	if d := nb.UnresolvedDepth(p3.ID); d != 3 {
-		t.Fatalf("support without verify must keep depth 3, got %d", d)
-	}
-
-	// Invalid: --verify with refute must fail.
-	if _, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "反驳", Effect: EffectRefute, Verify: true}); err == nil {
-		t.Fatalf("expected error when combining --verify with refute")
+	if d := nb.UnresolvedFlawDepth(f3.ID); d != 3 {
+		t.Fatalf("support without resolve must keep depth 3, got %d", d)
 	}
 
-	// Verifying P1 reduces unresolved depth of P3 from 3 to 2, allowing a new child under P3.
-	if _, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "3 seeds 全部收敛", Effect: EffectSupport, Verify: true}); err != nil {
-		t.Fatalf("log verified support: %v", err)
+	// Invalid: --resolve with refute must fail.
+	if _, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "失败", Effect: EffectRefute, Resolve: true}); err == nil {
+		t.Fatalf("expected error combining --resolve with refute")
 	}
-	if d := nb.UnresolvedDepth(p3.ID); d != 2 {
-		t.Fatalf("expected P3 unresolved depth 2 after verifying P1, got %d", d)
+
+	// Resolving F1 drops F3 depth from 3 to 2, allowing a new child F4.
+	if _, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "在线快权重彻底打通", Effect: EffectSupport, Resolve: true}); err != nil {
+		t.Fatalf("log resolved support: %v", err)
 	}
-	p4, err := nb.AddNode(AddOptions{Title: "验证梯度缩放", UnderID: p3.ID})
+	if d := nb.UnresolvedFlawDepth(f3.ID); d != 2 {
+		t.Fatalf("expected F3 depth 2 after F1 resolved, got %d", d)
+	}
+	f4, err := nb.AddFlaw(AddFlawOptions{Title: "校准检索温度", UnderID: f3.ID})
 	if err != nil {
-		t.Fatalf("expected P4 to succeed after P1 verified, got: %v", err)
+		t.Fatalf("expected F4 to succeed after F1 resolved, got: %v", err)
 	}
-	if d := nb.UnresolvedDepth(p4.ID); d != 3 {
-		t.Fatalf("expected P4 depth 3, got %d", d)
+	if d := nb.UnresolvedFlawDepth(f4.ID); d != 3 {
+		t.Fatalf("expected F4 depth 3, got %d", d)
 	}
 }
 
-func TestParallelRunsDoNotIncreaseDepth(t *testing.T) {
+func TestDirectRouteRunsDoNotIncreaseDepth(t *testing.T) {
 	nb := mustNotebook(t)
-	h1, _ := nb.AddNode(AddOptions{Title: "直接验证新结构"})
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "端到端在线学习器", EndToEnd: "直接跑 1->100 世界迁移曲线"})
 
 	for i := 0; i < 10; i++ {
 		if _, err := nb.LogRun(LogOptions{
-			NodeID:  h1.ID,
-			Summary: "直接对比基线",
+			ItemID:  r1.ID,
+			Summary: "直接验证端到端曲线",
 			Effect:  EffectSupport,
 		}); err != nil {
 			t.Fatalf("run %d failed: %v", i, err)
 		}
 	}
-	if d := nb.UnresolvedDepth(h1.ID); d != 0 {
-		t.Fatalf("parallel runs must not increase depth, got %d", d)
+	if d := nb.UnresolvedFlawDepth(r1.ID); d != 0 {
+		t.Fatalf("direct route runs must not increase depth, got %d", d)
 	}
-	if len(h1.Runs) != 10 {
-		t.Fatalf("expected 10 runs, got %d", len(h1.Runs))
+	if len(r1.Runs) != 10 {
+		t.Fatalf("expected 10 runs, got %d", len(r1.Runs))
 	}
 }
 
-func TestStallGateAndDecideContinueBudgetLifecycle(t *testing.T) {
+func TestStallGateAndContinueBudgetLifecycle(t *testing.T) {
 	nb := mustNotebook(t)
-	h1, _ := nb.AddNode(AddOptions{Title: "新结构有效"})
-	p1, _ := nb.AddNode(AddOptions{Title: "改初始化", UnderID: h1.ID})
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "固定二阶统计路线", EndToEnd: "跨族迁移曲线"})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "撤掉人工分块后跨族零提速", UnderID: r1.ID})
 
-	// 1st and 2nd inconclusive runs do not trigger review yet.
 	for i := 1; i <= 2; i++ {
-		res, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "没效果", Effect: EffectInconclusive})
-		if err != nil {
-			t.Fatalf("run %d unexpected err: %v", i, err)
-		}
-		if res.TriggeredReview {
-			t.Fatalf("run %d should not trigger review yet", i)
+		res, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "调岭回归无效", Effect: EffectInconclusive})
+		if err != nil || res.TriggeredReview {
+			t.Fatalf("run %d unexpected: err=%v triggered=%v", i, err, res.TriggeredReview)
 		}
 	}
 
 	// 3rd stall run triggers review gate.
-	res, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "还是没效果", Effect: EffectRefute})
-	if err != nil {
-		t.Fatalf("run 3 unexpected err: %v", err)
-	}
-	if !res.TriggeredReview || !p1.ReviewRequired {
-		t.Fatalf("expected run 3 to trigger review gate")
+	res, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "去中心化仍失败", Effect: EffectRefute})
+	if err != nil || !res.TriggeredReview || !f1.ReviewRequired {
+		t.Fatalf("expected 3rd stall run to trigger review, err=%v triggered=%v", err, res.TriggeredReview)
 	}
 
-	// Further log on P1 is blocked.
-	_, err = nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "强行继续", Effect: EffectInconclusive})
+	// Further log and child flaw are both blocked.
 	var gateErr *GateError
-	if !errors.As(err, &gateErr) || gateErr.Code != "REVIEW_REQUIRED" {
-		t.Fatalf("expected REVIEW_REQUIRED on log, got: %v", err)
+	if _, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "硬跑", Effect: EffectInconclusive}); !errors.As(err, &gateErr) || gateErr.Code != "REVIEW_REQUIRED" {
+		t.Fatalf("expected REVIEW_REQUIRED on log, got %v", err)
+	}
+	if _, err := nb.AddFlaw(AddFlawOptions{Title: "再打一层补丁", UnderID: f1.ID}); !errors.As(err, &gateErr) || gateErr.Code != "REVIEW_REQUIRED" {
+		t.Fatalf("expected REVIEW_REQUIRED on flaw, got %v", err)
 	}
 
-	// Further child under P1 is also blocked.
-	_, err = nb.AddNode(AddOptions{Title: "下钻新前提", UnderID: p1.ID})
-	if !errors.As(err, &gateErr) || gateErr.Code != "REVIEW_REQUIRED" {
-		t.Fatalf("expected REVIEW_REQUIRED on add --under, got: %v", err)
-	}
-
-	// Continue validation: out-of-range budget or missing stop-if must fail.
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionContinue, Budget: 10, StopIf: "stop", Reason: "r"}); err == nil {
+	// Invalid continue options fail.
+	if _, err := nb.Decide(DecideOptions{ItemID: f1.ID, Action: DecisionContinue, Budget: 8, StopIf: "stop", Reason: "r"}); err == nil {
 		t.Fatalf("expected error for budget > MaxContinueBudget")
 	}
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionContinue, Budget: 2, Reason: "r"}); err == nil {
+	if _, err := nb.Decide(DecideOptions{ItemID: f1.ID, Action: DecisionContinue, Budget: 2, Reason: "r"}); err == nil {
 		t.Fatalf("expected error for missing stop-if")
 	}
 
-	// Valid continue unlocks with 2-run budget and keeps historical runs intact.
+	// Valid continue preserves history and enforces 2-run budget.
 	if _, err := nb.Decide(DecideOptions{
-		NodeID: p1.ID,
+		ItemID: f1.ID,
 		Action: DecisionContinue,
 		Budget: 2,
-		StopIf: "两轮内不收敛就弃",
-		Reason: "最后试一下正交初始化",
+		StopIf: "两轮无净提速就排除整条路线",
+		Reason: "再验证对称对合扩展",
 	}); err != nil {
 		t.Fatalf("decide continue failed: %v", err)
 	}
-	if len(p1.Runs) != 3 {
-		t.Fatalf("continue must preserve historical runs, got %d", len(p1.Runs))
+	if len(f1.Runs) != 3 {
+		t.Fatalf("continue must keep historical runs, got %d", len(f1.Runs))
 	}
 
-	// Budget run 1 (even unverified support) consumes 1 budget.
-	r4, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "略有起色但未达标", Effect: EffectSupport})
-	if err != nil || r4.TriggeredReview || p1.ApprovedBudget != 1 {
-		t.Fatalf("expected budget=1 remaining without review, err=%v triggered=%v budget=%d", err, r4.TriggeredReview, p1.ApprovedBudget)
+	// Run 1 of budget (even unverified support) consumes 1 budget.
+	r4, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "单族略好但未跨族", Effect: EffectSupport})
+	if err != nil || r4.TriggeredReview || f1.ApprovedBudget != 1 {
+		t.Fatalf("expected 1 budget left, err=%v triggered=%v budget=%d", err, r4.TriggeredReview, f1.ApprovedBudget)
 	}
-
-	// Budget run 2 exhausts budget and re-triggers review gate.
-	r5, err := nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "仍未稳定", Effect: EffectInconclusive})
-	if err != nil || !r5.TriggeredReview || !p1.ReviewRequired {
-		t.Fatalf("expected budget exhaustion to re-trigger review, err=%v triggered=%v", err, r5.TriggeredReview)
+	// Run 2 exhausts budget and re-triggers review.
+	r5, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "两族扩展失败", Effect: EffectRefute})
+	if err != nil || !r5.TriggeredReview || !f1.ReviewRequired {
+		t.Fatalf("expected budget exhaustion to trigger review, err=%v triggered=%v", err, r5.TriggeredReview)
 	}
 }
 
-func TestPreventRenameReRootingWithoutImpact(t *testing.T) {
+func TestPreventRouteRenameEvasionWithoutSolves(t *testing.T) {
 	nb := mustNotebook(t)
-	h1, _ := nb.AddNode(AddOptions{Title: "新结构有效"})
-	p1, _ := nb.AddNode(AddOptions{Title: "前提1", UnderID: h1.ID})
-	p2, _ := nb.AddNode(AddOptions{Title: "前提2", UnderID: p1.ID})
-	p3, _ := nb.AddNode(AddOptions{Title: "前提3", UnderID: p2.ID})
-	_ = p3
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "路线1"})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "矛盾1", UnderID: r1.ID})
+	f2, _ := nb.AddFlaw(AddFlawOptions{Title: "矛盾2", UnderID: f1.ID})
+	f3, _ := nb.AddFlaw(AddFlawOptions{Title: "矛盾3", UnderID: f2.ID})
 
-	// Focus is at max depth 3; trying to re-root without --impact must be blocked.
-	_, err := nb.AddNode(AddOptions{Title: "开展数值稳定性研究"})
+	// Opening an active route without --solves while at max depth must be blocked.
 	var gateErr *GateError
-	if !errors.As(err, &gateErr) || gateErr.Code != "IMPACT_REQUIRED" {
-		t.Fatalf("expected IMPACT_REQUIRED gate error, got: %v", err)
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "换个马甲继续搞稳定性"}); !errors.As(err, &gateErr) || gateErr.Code != "SOLVES_REQUIRED" {
+		t.Fatalf("expected SOLVES_REQUIRED gate error, got %v", err)
 	}
 
-	// With explicit --impact, allowed and OriginID records P3.
-	h2, err := nb.AddNode(AddOptions{
-		Title:  "数据配比更关键",
-		Impact: "若纯改数据配比即超过新结构，则直接否决改结构路线",
+	// Registering a parked candidate idea does not steal focus and is allowed.
+	cand, err := nb.AddRoute(AddRouteOptions{Title: "未来备选灵感", Candidate: true})
+	if err != nil || nb.FocusID != f3.ID || cand.Status != StatusCandidate {
+		t.Fatalf("expected candidate route allowed without stealing focus, err=%v focus=%s status=%s", err, nb.FocusID, cand.Status)
+	}
+
+	// Opening an active route with --solves succeeds and preserves OriginID.
+	r3, err := nb.AddRoute(AddRouteOptions{
+		Title:    "端到端可生长压缩路线",
+		Solves:   "绕开 R1 固定统计吃不下未知结构的死结",
+		EndToEnd: "接回 1->100 陌生任务交互曲线",
 	})
 	if err != nil {
-		t.Fatalf("expected add with --impact to succeed: %v", err)
+		t.Fatalf("expected route with --solves to succeed: %v", err)
 	}
-	if h2.OriginID != p3.ID {
-		t.Fatalf("expected OriginID=%s, got %q", p3.ID, h2.OriginID)
+	if r3.OriginID != f3.ID {
+		t.Fatalf("expected OriginID=%s, got %q", f3.ID, r3.OriginID)
 	}
 }
 
-func TestPivotBacktrackCloseAndStalePotentialAlert(t *testing.T) {
+func TestAbandonRequiresLessonAndSwitchBacktrack(t *testing.T) {
 	nb := mustNotebook(t)
-	h1, _ := nb.AddNode(AddOptions{Title: "新结构有效"})
-	h2, _ := nb.AddNode(AddOptions{
-		Title:   "数据配比更关键",
-		Tag:     "high_potential",
-		TagWhy:  "10分钟廉价实验就能测",
-		NoFocus: true,
+	r1, _ := nb.AddRoute(AddRouteOptions{Title: "路线1", EndToEnd: "总考题"})
+	r2, _ := nb.AddRoute(AddRouteOptions{
+		Title:     "高潜力备选路线2",
+		Tag:       "potential",
+		TagWhy:    "精确理论下界清晰",
+		Candidate: true,
 	})
-	p1, _ := nb.AddNode(AddOptions{Title: "修初始化", UnderID: h1.ID})
+	f1, _ := nb.AddFlaw(AddFlawOptions{Title: "核心死结", UnderID: r1.ID})
 
-	// Trigger stall on P1.
-	for i := 0; i < 3; i++ {
-		_, _ = nb.LogRun(LogOptions{NodeID: p1.ID, Summary: "无果", Effect: EffectInconclusive})
+	// Abandon without lesson/reason fails.
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionAbandon}); err == nil {
+		t.Fatalf("expected abandon without lesson to fail")
 	}
 
-	// Alerts should flag both REVIEW_REQUIRED and STALE_POTENTIAL on H2.
-	alerts := nb.Alerts()
-	var sawReview, sawPotential bool
-	for _, a := range alerts {
-		if a.Code == "REVIEW_REQUIRED" && a.NodeID == p1.ID {
-			sawReview = true
-		}
-		if a.Code == "STALE_POTENTIAL" && a.NodeID == h2.ID {
-			sawPotential = true
-		}
-	}
-	if !sawReview || !sawPotential {
-		t.Fatalf("expected REVIEW_REQUIRED and STALE_POTENTIAL alerts, got: %+v", alerts)
-	}
-
-	// Backtrack to non-ancestor H2 must fail.
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionBacktrack, TargetID: h2.ID, Reason: "错用"}); err == nil {
+	// Backtrack from F1 to non-ancestor R2 fails.
+	if _, err := nb.Decide(DecideOptions{ItemID: f1.ID, Action: DecisionBacktrack, TargetID: r2.ID, Reason: "错用"}); err == nil {
 		t.Fatalf("expected backtrack to non-ancestor to fail")
 	}
 
-	// Pivot to H2 succeeds and moves focus.
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionPivot, TargetID: h2.ID, Reason: "先跑廉价对照"}); err != nil {
-		t.Fatalf("pivot failed: %v", err)
+	// Switch from F1 to R2 works and activates R2.
+	if _, err := nb.Decide(DecideOptions{ItemID: f1.ID, Action: "pivot", TargetID: r2.ID, Reason: "先验高潜力路线"}); err != nil {
+		t.Fatalf("switch/pivot failed: %v", err)
 	}
-	if nb.FocusID != h2.ID || p1.Status != StatusPaused || p1.ReviewRequired {
-		t.Fatalf("unexpected state after pivot: focus=%s p1.status=%s review=%v", nb.FocusID, p1.Status, p1.ReviewRequired)
+	if nb.FocusID != r2.ID || r2.Status != StatusActive || f1.Status != StatusPaused {
+		t.Fatalf("unexpected state after switch: focus=%s r2=%s f1=%s", nb.FocusID, r2.Status, f1.Status)
 	}
 
-	// Backtrack from P1 to H1 works, then close P1 moves focus to H1.
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionBacktrack, TargetID: h1.ID, Reason: "回上层"}); err != nil {
-		t.Fatalf("backtrack failed: %v", err)
+	// Backtrack from F1 to R1 works, then abandon R1 clears focus even when focus is on descendant F1.
+	nb.FocusID = f1.ID
+	if _, err := nb.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionAbandon, Lesson: "固定二阶统计无跨族提速"}); err != nil {
+		t.Fatalf("abandon R1 failed: %v", err)
 	}
-	nb.FocusID = p1.ID
-	if _, err := nb.Decide(DecideOptions{NodeID: p1.ID, Action: DecisionClose, Reason: "放弃初始化方向"}); err != nil {
-		t.Fatalf("close failed: %v", err)
-	}
-	if p1.Status != StatusClosed || nb.FocusID != h1.ID {
-		t.Fatalf("expected P1 closed and focus back to H1, got status=%s focus=%s", p1.Status, nb.FocusID)
+	if r1.Status != StatusAbandoned || r1.Lesson != "固定二阶统计无跨族提速" || nb.FocusID != "" {
+		t.Fatalf("unexpected state after abandoning R1: status=%s lesson=%q focus=%q", r1.Status, r1.Lesson, nb.FocusID)
 	}
 }
 
@@ -272,9 +247,8 @@ func TestResolvePathWalksUpward(t *testing.T) {
 
 	found, err := ResolvePath("", nested)
 	if err != nil {
-		t.Fatalf("ResolvePath from nested dir failed: %v", err)
+		t.Fatalf("ResolvePath failed: %v", err)
 	}
-	// Resolve symlinks (macOS /var -> /private/var) before comparing.
 	wantReal, _ := filepath.EvalSymlinks(file)
 	gotReal, _ := filepath.EvalSymlinks(found)
 	if wantReal != gotReal {

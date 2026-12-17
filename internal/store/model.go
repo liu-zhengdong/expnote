@@ -3,15 +3,16 @@ package store
 import "time"
 
 const (
-	CurrentVersion        = 2
-	DefaultFileName       = ".expnote.json"
-	DefaultMaxDepth       = 3
-	DefaultMaxStall       = 3
-	DefaultMaxRouteRuns   = 4
-	DefaultStalePotential = 5
-	MaxContinueBudget     = 5
-	DefaultReviveBudget   = 1
-	MaxReviveBudget       = 2
+	CurrentVersion           = 2
+	DefaultFileName          = ".expnote.json"
+	DefaultMaxDepth          = 3
+	DefaultMaxStall          = 3
+	DefaultMaxRouteRuns      = 4
+	DefaultMaxParadigmRoutes = 3
+	DefaultStalePotential    = 5
+	MaxContinueBudget        = 5
+	DefaultReviveBudget      = 1
+	MaxReviveBudget          = 2
 )
 
 // Item kinds.
@@ -75,25 +76,38 @@ const (
 )
 
 type Config struct {
-	MaxDepth       int `json:"max_depth"`
-	MaxStall       int `json:"max_stall"`
-	MaxRouteRuns   int `json:"max_route_runs"`
-	StalePotential int `json:"stale_potential"`
+	MaxDepth          int `json:"max_depth"`
+	MaxStall          int `json:"max_stall"`
+	MaxRouteRuns      int `json:"max_route_runs"`
+	MaxParadigmRoutes int `json:"max_paradigm_routes"`
+	StalePotential    int `json:"stale_potential"`
 }
 
 type Notebook struct {
-	Version      int         `json:"version"`
-	Goal         string      `json:"goal"`
-	Config       Config      `json:"config"`
-	FocusID      string      `json:"focus_id,omitempty"`
-	TotalRuns    int         `json:"total_runs"`
-	LastGoalMove int         `json:"last_goal_move"`
-	NextRSeq     int         `json:"next_r_seq"`
-	NextFSeq     int         `json:"next_f_seq"`
-	Items        []*Item     `json:"items"`
-	Decisions    []*Decision `json:"decisions,omitempty"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	Version       int             `json:"version"`
+	Goal          string          `json:"goal"`
+	Config        Config          `json:"config"`
+	FocusID       string          `json:"focus_id,omitempty"`
+	TotalRuns     int             `json:"total_runs"`
+	LastGoalMove  int             `json:"last_goal_move"`
+	NextRSeq      int             `json:"next_r_seq"`
+	NextFSeq      int             `json:"next_f_seq"`
+	Items         []*Item         `json:"items"`
+	Decisions     []*Decision     `json:"decisions,omitempty"`
+	PremiseAudits []*PremiseAudit `json:"premise_audits,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// PremiseAudit records the physical code/weight invariants shared across consecutive
+// closed routes (typically extracted by the Skeptic from actual source code/checkpoints).
+type PremiseAudit struct {
+	Seq              int       `json:"seq"`
+	Routes           []string  `json:"routes"`
+	SharedInvariants string    `json:"shared_invariants"`
+	CommonBottleneck string    `json:"common_bottleneck"`
+	Auditor          string    `json:"auditor,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type Item struct {
@@ -105,6 +119,7 @@ type Item struct {
 	Solves         string    `json:"solves,omitempty"`     // For Route: which prior flaw/dead-end this route avoids
 	EndToEnd       string    `json:"end_to_end,omitempty"` // For Route: how it connects back to the Goal (empty => prototype/incomplete)
 	Ceiling        string    `json:"ceiling,omitempty"`    // For Route: architectural ceiling check (what happens even at 100% polish)
+	Breaks         string    `json:"breaks,omitempty"`     // For paradigm-shift Route: which shared physical invariant from PremiseAudit it breaks
 	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline verdict
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`

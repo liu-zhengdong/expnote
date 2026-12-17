@@ -50,6 +50,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdTag(filePath, subArgs, stdout, stderr)
 	case "spark":
 		return cmdSpark(filePath, subArgs, stdout, stderr)
+	case "audit":
+		return cmdAudit(filePath, subArgs, stdout, stderr)
 	case "decide":
 		return cmdDecide(filePath, subArgs, stdout, stderr)
 	case "show":
@@ -145,12 +147,13 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "单条路线上未解决矛盾/补丁链最大深度")
 	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同节点连续无进展告警阈值")
 	maxRouteRuns := fs.Int("max-route-runs", store.DefaultMaxRouteRuns, "0->1 期单条路线累计探索轮次硬上限（到期须 freeze 成基线或 abandon，禁自批 continue）")
+	maxParadigmRoutes := fs.Int("max-paradigm-routes", store.DefaultMaxParadigmRoutes, "0->1 期连续封存/排除多少条路线后强制触发三阶破框物理不变件审计")
 	stalePotential := fs.Int("stale-potential", store.DefaultStalePotential, "高潜力方向搁置提醒轮数")
 	force := fs.Bool("force", false, "若已存在笔记本则覆盖重建")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"force": true, "h": true, "help": true},
-		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "stale-potential": true},
+		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "max-paradigm-routes": true, "stale-potential": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -174,11 +177,12 @@ func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	nb, err := store.NewNotebook(store.InitOptions{
-		Goal:           goal,
-		MaxDepth:       *maxDepth,
-		MaxStall:       *maxStall,
-		MaxRouteRuns:   *maxRouteRuns,
-		StalePotential: *stalePotential,
+		Goal:              goal,
+		MaxDepth:          *maxDepth,
+		MaxStall:          *maxStall,
+		MaxRouteRuns:      *maxRouteRuns,
+		MaxParadigmRoutes: *maxParadigmRoutes,
+		StalePotential:    *stalePotential,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
@@ -212,7 +216,7 @@ func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
 	RenderOverviewWithOptions(stdout, nb, RenderOptions{ExpandClosed: *all})
 	if *check {
 		for _, a := range nb.Alerts() {
-			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" || a.Code == "ROUTE_CAP_REACHED" {
+			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" || a.Code == "ROUTE_CAP_REACHED" || a.Code == "PREMISE_AUDIT_REQUIRED" || a.Code == "PARADIGM_SHIFT_REQUIRED" {
 				return ExitGate
 			}
 		}
@@ -226,20 +230,21 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	solves := fs.String("solves", "", "绕开哪条旧路线的什么核心矛盾或天花板")
 	e2e := fs.String("e2e", "", "该路线如何端到端接回总目标（留空则标为雏形）")
 	ceiling := fs.String("ceiling", "", "架构天花板自检：修到100分时它是否真正具备目标核心能力，而非隔离补丁路由器")
+	breaks := fs.String("breaks", "", "三阶破框声明：物理打破前几条封闭路线哪项共享不变件（如抛弃冻结旧骨干/旧外挂接口）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "tag": true, "why": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -254,6 +259,7 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		Solves:    *solves,
 		EndToEnd:  *e2e,
 		Ceiling:   *ceiling,
+		Breaks:    *breaks,
 		Tag:       *tag,
 		TagWhy:    *why,
 		Candidate: *candidate,
@@ -493,6 +499,45 @@ func cmdSpark(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdAudit(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	invariants := fs.String("invariants", "", "从源码/checkpoint 抽出的前几条封闭路线物理共享不变件")
+	bottleneck := fs.String("bottleneck", "", "前几条路线共同未打穿的核心硬指标/痛点")
+	by := fs.String("by", "", "审计者（推荐由冷面证伪官如 codex 执行）")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"h": true, "help": true},
+		map[string]bool{"invariants": true, "bottleneck": true, "by": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	audit, err := nb.AddPremiseAudit(store.PremiseAuditOptions{
+		SharedInvariants: *invariants,
+		CommonBottleneck: *bottleneck,
+		Auditor:          *by,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "已记录三阶破框物理不变件审计 #%d（覆盖 %s）\n  共享不变件: %s\n  共同痛点:   %s\n\n",
+		audit.Seq, strings.Join(audit.Routes, ", "), audit.SharedInvariants, audit.CommonBottleneck)
+	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+	return ExitOK
+}
+
 func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -615,11 +660,13 @@ func printHelp(w io.Writer) {
 用法:
   expnote [--file path]                     查看一屏科研路线总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
-          [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--stale-potential 5] [--force]
+          [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--max-paradigm-routes 3] [--stale-potential 5] [--force]
   expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
   expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
-          [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
+          [--breaks "打破的物理不变件"] [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
           [--tag potential|interesting --why "..."] [--candidate]
+  expnote audit --invariants "..." --bottleneck "..." [--by codex]
+                                            三阶破框审计：从源码/权重抽前几条封闭路线的物理共享不变件与共同痛点
   expnote flaw "核心矛盾或攻关问题" --under <R#|F#>
           [--tag potential|interesting --why "..."] [--no-focus]
                                             在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)

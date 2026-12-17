@@ -250,6 +250,9 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 			fmt.Fprintf(w, "     ↳ 凭 %s 复活\n", r.RevivedFrom)
 		}
 	}
+	if r.Breaks != "" {
+		fmt.Fprintf(w, "     ↳ 破框打破: %s\n", r.Breaks)
+	}
 	if r.Solves != "" {
 		fmt.Fprintf(w, "     ↳ 绕开: %s\n", r.Solves)
 	}
@@ -373,6 +376,9 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 		fmt.Fprintf(w, " | 所属: %s | 未解矛盾深度: %d/%d", it.ParentID, nb.UnresolvedFlawDepth(it.ID), nb.Config.MaxDepth)
 	}
 	fmt.Fprintln(w)
+	if it.Breaks != "" {
+		fmt.Fprintf(w, "  破框打破大前提: %s\n", it.Breaks)
+	}
 	if it.Solves != "" {
 		fmt.Fprintf(w, "  绕开旧死结: %s\n", it.Solves)
 	}

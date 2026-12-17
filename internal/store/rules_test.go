@@ -505,3 +505,65 @@ func TestRouteCapBlocksContinueAndAllowsFreezeToBaseline(t *testing.T) {
 		}
 	}
 }
+
+func TestTier3ParadigmShiftAuditAndBreaksGate(t *testing.T) {
+	nb := mustNotebook(t) // default MaxParadigmRoutes = 3
+	for _, title := range []string{"R1聚类外挂", "R2贝叶斯外挂", "R3双记忆外挂"} {
+		r, err := nb.AddRoute(AddRouteOptions{Title: title, EndToEnd: "12域流"})
+		if err != nil {
+			t.Fatalf("add %s failed: %v", title, err)
+		}
+		if _, err := nb.Decide(DecideOptions{ItemID: r.ID, Action: DecisionFreeze, Lesson: "冻结骨干外挂天花板"}); err != nil {
+			t.Fatalf("freeze %s failed: %v", r.ID, err)
+		}
+	}
+
+	closed, needed := nb.ParadigmShiftNeeded()
+	if !needed || len(closed) != 3 {
+		t.Fatalf("expected ParadigmShiftNeeded with 3 closed routes, got needed=%v len=%d", needed, len(closed))
+	}
+
+	// 1. Opening a 4th active route before PremiseAudit must be blocked with PREMISE_AUDIT_REQUIRED.
+	var gateErr *GateError
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "R4继续外挂", Solves: "小修"}); !errors.As(err, &gateErr) || gateErr.Code != "PREMISE_AUDIT_REQUIRED" {
+		t.Fatalf("expected PREMISE_AUDIT_REQUIRED, got: %v", err)
+	}
+
+	// 2. Record physical shared-invariant audit.
+	audit, err := nb.AddPremiseAudit(PremiseAuditOptions{
+		SharedInvariants: "三条路线全部冻结 base.pt 且只在末层外挂 1M 记忆槽，未做端到端骨干共训",
+		CommonBottleneck: "指标3：陌生域适应提速均未胜冷启动 Oracle",
+		Auditor:          "codex",
+	})
+	if err != nil || len(audit.Routes) != 3 {
+		t.Fatalf("AddPremiseAudit failed: err=%v audit=%+v", err, audit)
+	}
+
+	// 3. Opening a new active route after audit without --breaks must be blocked with PARADIGM_SHIFT_REQUIRED.
+	if _, err := nb.AddRoute(AddRouteOptions{Title: "R4未写破框", Solves: "小修"}); !errors.As(err, &gateErr) || gateErr.Code != "PARADIGM_SHIFT_REQUIRED" {
+		t.Fatalf("expected PARADIGM_SHIFT_REQUIRED, got: %v", err)
+	}
+
+	// 4. Opening R4 with explicit --breaks succeeds, resets the paradigm counter, and activates bottleneck lever hint.
+	r4, err := nb.AddRoute(AddRouteOptions{
+		Title:    "多层内嵌可塑骨干端到端共训",
+		Breaks:   "抛弃冻结 base.pt 与末层外挂接口，改为多层内嵌弹性记忆端到端联合训练",
+		Solves:   "打破外挂槽无法压缩共享深层表征的瓶颈",
+		EndToEnd: "同12域原始数据流 + 公开 TTT/Titans 同总参外边界赛马",
+	})
+	if err != nil {
+		t.Fatalf("AddRoute with --breaks failed: %v", err)
+	}
+	if _, stillNeeded := nb.ParadigmShiftNeeded(); stillNeeded {
+		t.Fatalf("expected ParadigmShiftNeeded reset after launching paradigm-shift route %s", r4.ID)
+	}
+	var sawLeverHint bool
+	for _, h := range nb.BudgetHints() {
+		if containsAll(h, "破框首轮痛点撬动尺", "陌生域适应提速") {
+			sawLeverHint = true
+		}
+	}
+	if !sawLeverHint {
+		t.Fatalf("expected paradigm-shift bottleneck lever hint, got: %v", nb.BudgetHints())
+	}
+}

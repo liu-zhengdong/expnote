@@ -95,6 +95,9 @@ func normalizeNotebook(nb *Notebook) {
 	if nb.Config.MaxRouteRuns <= 0 {
 		nb.Config.MaxRouteRuns = DefaultMaxRouteRuns
 	}
+	if nb.Config.MaxParadigmRoutes <= 0 {
+		nb.Config.MaxParadigmRoutes = DefaultMaxParadigmRoutes
+	}
 	if nb.Config.StalePotential <= 0 {
 		nb.Config.StalePotential = DefaultStalePotential
 	}

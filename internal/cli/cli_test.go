@@ -282,3 +282,45 @@ func TestCLIRouteCapFreezeBaselineShowdown(t *testing.T) {
 		t.Fatalf("expected frozen baseline section in overview:\n%s", out)
 	}
 }
+
+func TestCLITier3ParadigmShiftAuditAndBreaks(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".expnote.json")
+	t.Setenv("EXPNOTE_COMMONS_DB", "off")
+
+	runCLI(t, file, "init", "验证三阶破框审计", "--max-paradigm-routes", "2")
+	runCLI(t, file, "route", "旧框路线1", "--e2e", "端到端")
+	runCLI(t, file, "decide", "R1", "freeze", "--lesson", "外挂1天花板")
+	runCLI(t, file, "route", "旧框路线2", "--e2e", "端到端")
+	runCLI(t, file, "decide", "R2", "freeze", "--lesson", "外挂2天花板")
+
+	// Status --check returns ExitGate(2) with PREMISE_AUDIT_REQUIRED.
+	code, stOut, _ := runCLI(t, file, "status", "--check")
+	if code != ExitGate || !strings.Contains(stOut, "PREMISE_AUDIT_REQUIRED") {
+		t.Fatalf("expected PREMISE_AUDIT_REQUIRED ExitGate(2), got %d:\n%s", code, stOut)
+	}
+
+	// Route before audit fails with ExitGate(2).
+	code, _, errOut := runCLI(t, file, "route", "伪换路R3", "--solves", "小改")
+	if code != ExitGate || !strings.Contains(errOut, "物理不变件交集审计") {
+		t.Fatalf("expected audit block on route, got %d (%s)", code, errOut)
+	}
+
+	// Run audit, then route without --breaks still blocked.
+	code, _, errOut = runCLI(t, file, "audit", "--invariants", "全部冻结 base.pt 并外挂末层槽", "--bottleneck", "陌生域加速0/4", "--by", "codex")
+	if code != ExitOK {
+		t.Fatalf("audit failed (%d): %s", code, errOut)
+	}
+	code, _, errOut = runCLI(t, file, "route", "伪换路R3", "--solves", "小改")
+	if code != ExitGate || !strings.Contains(errOut, "--breaks") {
+		t.Fatalf("expected --breaks block after audit, got %d (%s)", code, errOut)
+	}
+
+	// Route with --breaks succeeds and renders 破框打破 + 破框首轮痛点撬动尺.
+	code, out, errOut := runCLI(t, file, "route", "端到端多层可塑骨干", "--breaks", "抛弃冻结base.pt改为多层内嵌共训", "--solves", "突破外挂天花板", "--e2e", "同数据流同总参外边界赛马")
+	if code != ExitOK {
+		t.Fatalf("route with --breaks failed (%d): %s", code, errOut)
+	}
+	if !strings.Contains(out, "破框打破:") || !strings.Contains(out, "破框首轮痛点撬动尺") {
+		t.Fatalf("expected breaks line and bottleneck lever hint:\n%s", out)
+	}
+}

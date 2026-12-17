@@ -7,11 +7,12 @@ import (
 )
 
 type InitOptions struct {
-	Goal           string
-	MaxDepth       int
-	MaxStall       int
-	MaxRouteRuns   int
-	StalePotential int
+	Goal              string
+	MaxDepth          int
+	MaxStall          int
+	MaxRouteRuns      int
+	MaxParadigmRoutes int
+	StalePotential    int
 }
 
 func NewNotebook(opts InitOptions) (*Notebook, error) {
@@ -31,6 +32,10 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 	if maxRouteRuns <= 0 {
 		maxRouteRuns = DefaultMaxRouteRuns
 	}
+	maxParadigmRoutes := opts.MaxParadigmRoutes
+	if maxParadigmRoutes <= 0 {
+		maxParadigmRoutes = DefaultMaxParadigmRoutes
+	}
 	stalePotential := opts.StalePotential
 	if stalePotential <= 0 {
 		stalePotential = DefaultStalePotential
@@ -40,10 +45,11 @@ func NewNotebook(opts InitOptions) (*Notebook, error) {
 		Version: CurrentVersion,
 		Goal:    goal,
 		Config: Config{
-			MaxDepth:       maxDepth,
-			MaxStall:       maxStall,
-			MaxRouteRuns:   maxRouteRuns,
-			StalePotential: stalePotential,
+			MaxDepth:          maxDepth,
+			MaxStall:          maxStall,
+			MaxRouteRuns:      maxRouteRuns,
+			MaxParadigmRoutes: maxParadigmRoutes,
+			StalePotential:    stalePotential,
 		},
 		Items:     []*Item{},
 		CreatedAt: now,
@@ -247,6 +253,93 @@ func (nb *Notebook) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
 	return root, used, nb.Config.MaxRouteRuns, used >= nb.Config.MaxRouteRuns
 }
 
+// ClosedRoutesSinceLastBreak returns routes that ended as baseline/abandoned
+// starting from the most recent paradigm-shift route (one carrying Breaks != "").
+func (nb *Notebook) ClosedRoutesSinceLastBreak() []*Item {
+	routes := nb.Routes()
+	startIdx := 0
+	for i, r := range routes {
+		if strings.TrimSpace(r.Breaks) != "" {
+			startIdx = i
+		}
+	}
+	var closed []*Item
+	for i := startIdx; i < len(routes); i++ {
+		r := routes[i]
+		if r.Status == StatusBaseline || r.Status == StatusAbandoned {
+			closed = append(closed, r)
+		}
+	}
+	return closed
+}
+
+// ParadigmShiftNeeded reports whether the notebook has accumulated >= MaxParadigmRoutes
+// consecutive closed (baseline/abandoned) routes without a genuine 1->10 breakthrough.
+func (nb *Notebook) ParadigmShiftNeeded() ([]*Item, bool) {
+	if nb.Config.MaxParadigmRoutes <= 0 || len(nb.BreakthroughRoutes()) > 0 {
+		return nil, false
+	}
+	closed := nb.ClosedRoutesSinceLastBreak()
+	if len(closed) < nb.Config.MaxParadigmRoutes {
+		return closed, false
+	}
+	return closed, true
+}
+
+// LatestCoveringAudit returns the most recent PremiseAudit that covers all given closed route IDs.
+func (nb *Notebook) LatestCoveringAudit(closed []*Item) *PremiseAudit {
+	if len(nb.PremiseAudits) == 0 || len(closed) == 0 {
+		return nil
+	}
+	last := nb.PremiseAudits[len(nb.PremiseAudits)-1]
+	covered := make(map[string]bool, len(last.Routes))
+	for _, id := range last.Routes {
+		covered[strings.ToUpper(strings.TrimSpace(id))] = true
+	}
+	for _, r := range closed {
+		if !covered[strings.ToUpper(r.ID)] {
+			return nil
+		}
+	}
+	return last
+}
+
+type PremiseAuditOptions struct {
+	SharedInvariants string
+	CommonBottleneck string
+	Auditor          string
+}
+
+// AddPremiseAudit records a physical shared-invariant audit across currently closed routes.
+func (nb *Notebook) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, error) {
+	inv := strings.TrimSpace(opts.SharedInvariants)
+	if inv == "" {
+		return nil, fmt.Errorf("必须通过 --invariants 写明从源码/权重中提取的物理共享不变件（例如都冻结了同一骨干或复用同一外挂接口）")
+	}
+	bn := strings.TrimSpace(opts.CommonBottleneck)
+	if bn == "" {
+		return nil, fmt.Errorf("必须通过 --bottleneck 写明前几条路线共同未打穿的核心硬指标或痛点")
+	}
+	closed := nb.ClosedRoutesSinceLastBreak()
+	if len(closed) == 0 {
+		return nil, fmt.Errorf("当前尚无已封存或已排除路线可供抽取共享不变件")
+	}
+	ids := make([]string, 0, len(closed))
+	for _, r := range closed {
+		ids = append(ids, r.ID)
+	}
+	audit := &PremiseAudit{
+		Seq:              len(nb.PremiseAudits) + 1,
+		Routes:           ids,
+		SharedInvariants: inv,
+		CommonBottleneck: bn,
+		Auditor:          strings.TrimSpace(opts.Auditor),
+		CreatedAt:        time.Now().UTC(),
+	}
+	nb.PremiseAudits = append(nb.PremiseAudits, audit)
+	return audit, nil
+}
+
 // BlockedItems returns all live items currently requiring an explicit decision.
 func (nb *Notebook) BlockedItems() []*Item {
 	var out []*Item
@@ -291,6 +384,7 @@ type AddRouteOptions struct {
 	Solves    string // What flaw/dead-end of prior routes this route aims to avoid
 	EndToEnd  string // How this route connects back to the Goal (optional; empty marks it as prototype)
 	Ceiling   string // Architectural ceiling check: what it achieves even if polished to 100%
+	Breaks    string // Which physical shared invariant from PremiseAudit this paradigm-shift route breaks
 	Tag       string
 	TagWhy    string
 	Candidate bool // When true, register as candidate route without taking focus
@@ -312,6 +406,35 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	solves := strings.TrimSpace(opts.Solves)
 	e2e := strings.TrimSpace(opts.EndToEnd)
 	ceiling := strings.TrimSpace(opts.Ceiling)
+	breaks := strings.TrimSpace(opts.Breaks)
+
+	// Tier-3 Guardrail: Paradigm-Shift Gate when >= MaxParadigmRoutes consecutive routes
+	// closed without achieving a genuine 1->10 breakthrough.
+	if !opts.Candidate {
+		if closed, needed := nb.ParadigmShiftNeeded(); needed {
+			ids := make([]string, 0, len(closed))
+			for _, r := range closed {
+				ids = append(ids, r.ID)
+			}
+			audit := nb.LatestCoveringAudit(closed)
+			if audit == nil {
+				return nil, &GateError{
+					Code:    "PREMISE_AUDIT_REQUIRED",
+					ItemID:  ids[len(ids)-1],
+					Message: fmt.Sprintf("三阶破框门禁拦截：已连续封存/排除 %d 条路线（%s）仍未突破 0->1，怀疑被共同隐藏大前提锁死；立新路线前必须先做物理不变件交集审计", len(closed), strings.Join(ids, ", ")),
+					Hint:    "建议由冷面证伪官从源码/checkpoint 抽不变件并执行：expnote audit --invariants \"前几条路线共同未动的代码/权重/接口\" --bottleneck \"共同未破的核心指标\" --by codex",
+				}
+			}
+			if breaks == "" {
+				return nil, &GateError{
+					Code:    "PARADIGM_SHIFT_REQUIRED",
+					ItemID:  ids[len(ids)-1],
+					Message: fmt.Sprintf("三阶破框门禁拦截：已审计共享不变件（%s），新活跃路线必须通过 --breaks 明确声明物理打破其中哪一项（允许抛弃旧权重与旧接口，只锁数据流与端到端外边界）", audit.SharedInvariants),
+					Hint:    "示例：expnote route \"端到端新范式\" --breaks \"打破冻结 base.pt 与末层外挂接口，改为多层内嵌可塑性从零共训\" --solves \"...\" --e2e \"...\" --ceiling \"...\"",
+				}
+			}
+		}
+	}
 
 	// Guardrail against escaping a blocked/max-depth/capped route by simply renaming a new route:
 	// when a branch is blocked, at max depth, or hit its route run cap, opening a new active route
@@ -351,6 +474,7 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Solves:         solves,
 		EndToEnd:       e2e,
 		Ceiling:        ceiling,
+		Breaks:         breaks,
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -759,6 +883,19 @@ func (nb *Notebook) BudgetHints() []string {
 	if focus != nil && focus.Probation && !nb.IsEffectivelyAbandoned(focus.ID) {
 		hints = append(hints, fmt.Sprintf("复活试用期：%s 凭 %s 复活（剩 %d 轮），请直接用 S 档验证是否打破原死因，试用期内禁止下钻打补丁。",
 			focus.ID, focus.RevivedFrom, focus.ApprovedBudget))
+	}
+
+	// 0b. If current focus is an early-stage paradigm-shift route (with Breaks != ""),
+	// remind evaluator to use the "common bottleneck lever" instead of premature full-gate killing.
+	if focus != nil && !nb.IsEffectivelyClosed(focus.ID) {
+		if root := nb.RootRouteOf(focus.ID); root != nil && strings.TrimSpace(root.Breaks) != "" && nb.SubtreeRunCount(root.ID) < 2 {
+			bn := "前几条路线共同卡死的核心痛点"
+			if len(nb.PremiseAudits) > 0 {
+				bn = nb.PremiseAudits[len(nb.PremiseAudits)-1].CommonBottleneck
+			}
+			hints = append(hints, fmt.Sprintf("破框首轮痛点撬动尺：%s 打破了旧大框（%s），前 1-2 轮优先检验能否撬动共同痛点「%s」，不要求首轮就在全套综合分上胜过满级旧基线；跨范式赛马只锁数据流+总预算+端到端考题外边界。",
+				root.ID, root.Breaks, bn))
+		}
 	}
 
 	// 1. Phase-level allocation posture.
@@ -1298,6 +1435,27 @@ func (nb *Notebook) Alerts() []Alert {
 				Code:    "ROUTE_CAP_REACHED",
 				ItemID:  r.ID,
 				Message: fmt.Sprintf("路线 %s 已达 0->1 探索上限 %d/%d 轮且未通过无卡顿 M/L 突破，禁止继续雕花与 continue，请 freeze 封存为赛马基线或 abandon 换架构", r.ID, used, capRuns),
+			})
+		}
+	}
+
+	if closed, needed := nb.ParadigmShiftNeeded(); needed {
+		hasSevere = true
+		ids := make([]string, 0, len(closed))
+		for _, r := range closed {
+			ids = append(ids, r.ID)
+		}
+		if audit := nb.LatestCoveringAudit(closed); audit == nil {
+			alerts = append(alerts, Alert{
+				Code:    "PREMISE_AUDIT_REQUIRED",
+				ItemID:  ids[len(ids)-1],
+				Message: fmt.Sprintf("三阶破框触发：已连续封存/排除 %d 条路线（%s）仍未破 0->1，立新路线前须先由冷面证伪官从源码/权重抽共享不变件（expnote audit --invariants ... --bottleneck ...）", len(closed), strings.Join(ids, ", ")),
+			})
+		} else {
+			alerts = append(alerts, Alert{
+				Code:    "PARADIGM_SHIFT_REQUIRED",
+				ItemID:  ids[len(ids)-1],
+				Message: fmt.Sprintf("三阶破框就绪（审计 #%d）：共享不变件「%s」，共同痛点「%s」——立新路线必须通过 --breaks 物理打破至少一项不变件（只锁数据流与端到端外边界，允许抛弃旧权重与旧接口）", audit.Seq, audit.SharedInvariants, audit.CommonBottleneck),
 			})
 		}
 	}

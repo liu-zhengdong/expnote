@@ -506,22 +506,56 @@ func (nb *Notebook) ItemCostCounts(itemID string) CostCounts {
 	return c
 }
 
-// BreakthroughRoutes returns live routes that have already achieved positive end-to-end support.
+// hasUnresolvedStalledFlaw reports whether routeID still carries any live (active/paused)
+// descendant flaw that is stalling (StallCount >= 2), blocked, or at depth >= 2.
+func (nb *Notebook) hasUnresolvedStalledFlaw(routeID string) bool {
+	for _, ch := range nb.ChildrenOf(routeID) {
+		if nb.isSubtreeStalledFlaw(ch.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
+	it := nb.FindItem(itemID)
+	if it == nil || it.Status == StatusAbandoned || it.Status == StatusResolved {
+		return false
+	}
+	if it.ReviewRequired || it.StallCount >= 2 || nb.UnresolvedFlawDepth(it.ID) >= 2 {
+		return true
+	}
+	for _, ch := range nb.ChildrenOf(it.ID) {
+		if nb.isSubtreeStalledFlaw(ch.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// BreakthroughRoutes returns live routes that genuinely earned 1->10 exploit status:
+//  1. Resolved directly, OR latest direct end-to-end run is EffectSupport at M/L tier
+//     (an S-tier probe alone does not unlock 1->10 exploit);
+//  2. No unresolved stalled or deep descendant flaws hanging underneath.
 func (nb *Notebook) BreakthroughRoutes() []*Item {
 	var out []*Item
 	for _, r := range nb.Routes() {
-		if r.Status == StatusAbandoned || r.ReviewRequired {
+		if r.Status == StatusAbandoned || r.ReviewRequired || r.Probation {
+			continue
+		}
+		if nb.hasUnresolvedStalledFlaw(r.ID) {
 			continue
 		}
 		if r.Status == StatusResolved {
 			out = append(out, r)
 			continue
 		}
-		for _, run := range r.Runs {
-			if run.Effect == EffectSupport {
-				out = append(out, r)
-				break
-			}
+		if len(r.Runs) == 0 {
+			continue
+		}
+		latest := r.Runs[len(r.Runs)-1]
+		if latest.Effect == EffectSupport && (latest.EffectiveCost() == CostM || latest.EffectiveCost() == CostL) {
+			out = append(out, r)
 		}
 	}
 	return out
@@ -534,6 +568,9 @@ func (nb *Notebook) ResearchPhase() string {
 	}
 	if focus := nb.FindItem(nb.FocusID); focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) {
 		if nb.UnresolvedFlawDepth(focus.ID) >= 2 || focus.StallCount >= 2 {
+			return PhaseReviewStall
+		}
+		if focus.Kind == KindRoute && nb.hasUnresolvedStalledFlaw(focus.ID) {
 			return PhaseReviewStall
 		}
 	}

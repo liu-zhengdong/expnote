@@ -303,15 +303,33 @@ func TestBudgetPhaseCostAggregationAndHints(t *testing.T) {
 		t.Fatalf("expected BudgetWarning when logging L on prototype route")
 	}
 
-	// Positive end-to-end support on R1 transitions to PhaseExploit once focus is on R1.
-	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "端到端曲线首现显著下降", Effect: EffectSupport, Cost: "M"}); err != nil {
-		t.Fatalf("log breakthrough on R1 failed: %v", err)
+	// Even an M-tier support on R1 must NOT unlock PhaseExploit while stalled flaw F1 remains unresolved underneath.
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "端到端局部见效但 F1 未解", Effect: EffectSupport, Cost: "M"}); err != nil {
+		t.Fatalf("log M on R1 failed: %v", err)
+	}
+	if p := nb.ResearchPhase(); p != PhaseReviewStall {
+		t.Fatalf("expected phase %q while unresolved stalled flaw F1 remains, got %q", PhaseReviewStall, p)
+	}
+
+	// Resolving F1 clears the stalled flaw; now an S-tier support alone still stays in PhaseExplore if latest is S,
+	// whereas M-tier support on R1 transitions cleanly to PhaseExploit.
+	if _, err := nb.LogRun(LogOptions{ItemID: f1.ID, Summary: "矛盾已彻底解决", Effect: EffectSupport, Cost: "S", Resolve: true}); err != nil {
+		t.Fatalf("resolve F1 failed: %v", err)
+	}
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "仅 S 档单种子冒烟", Effect: EffectSupport, Cost: "S"}); err != nil {
+		t.Fatalf("log S on R1 failed: %v", err)
+	}
+	if p := nb.ResearchPhase(); p != PhaseExplore {
+		t.Fatalf("S-tier support alone must NOT enter PhaseExploit, got %q", p)
+	}
+	if _, err := nb.LogRun(LogOptions{ItemID: r1.ID, Summary: "M 档多序多种子端到端过线", Effect: EffectSupport, Cost: "M"}); err != nil {
+		t.Fatalf("log M breakthrough on R1 failed: %v", err)
 	}
 	if p := nb.ResearchPhase(); p != PhaseExploit {
-		t.Fatalf("expected phase %q after end-to-end breakthrough, got %q", PhaseExploit, p)
+		t.Fatalf("expected phase %q after clean M-tier breakthrough, got %q", PhaseExploit, p)
 	}
-	if got := nb.SubtreeCostCounts(r1.ID).String(); got != "1S+2M" {
-		t.Fatalf("expected R1 subtree cost 1S+2M, got %q", got)
+	if got := nb.SubtreeCostCounts(r1.ID).String(); got != "3S+3M" {
+		t.Fatalf("expected R1 subtree cost 3S+3M, got %q", got)
 	}
 }
 

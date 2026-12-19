@@ -73,6 +73,13 @@ const (
 	SparkDisproved = "disproved" // Tested and disproved; dimmed and blocked from re-revive
 )
 
+// Scene statuses (concrete observed phenomena / target behavioral scenes anchoring the Goal).
+const (
+	SceneOpen    = "open"    // Recorded concrete scene not yet proven to emerge
+	SceneEmerged = "emerged" // Verified in actual runs to emerge (with route/run evidence)
+	SceneRetired = "retired" // Retired / archived from active focus
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -102,11 +109,27 @@ type Notebook struct {
 	LastGoalMove  int             `json:"last_goal_move"`
 	NextRSeq      int             `json:"next_r_seq"`
 	NextFSeq      int             `json:"next_f_seq"`
+	NextSSeq      int             `json:"next_s_seq,omitempty"`
+	Scenes        []*Scene        `json:"scenes,omitempty"`
 	Items         []*Item         `json:"items"`
 	Decisions     []*Decision     `json:"decisions,omitempty"`
 	PremiseAudits []*PremiseAudit `json:"premise_audits,omitempty"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// Scene records a concrete real-world phenomenon or target emergent behavior
+// that grounds the abstract North Star Goal.
+type Scene struct {
+	ID         string    `json:"id"`                    // S1, S2...
+	Title      string    `json:"title"`                 // Short scene title / core phenomenon
+	Observed   string    `json:"observed,omitempty"`    // Observed reality / human vs current-model gap
+	Expected   string    `json:"expected,omitempty"`    // Target emergent behavior expected from our system
+	Status     string    `json:"status"`                // "open" | "emerged" | "retired"
+	VerifiedBy string    `json:"verified_by,omitempty"` // Item ID (R#/F#) that verified emergence
+	Evidence   string    `json:"evidence,omitempty"`    // Verification evidence summary or retire reason
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // PremiseAudit records the physical code/weight invariants shared across consecutive
@@ -133,6 +156,7 @@ type Item struct {
 	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented beyond existing blocks
 	Taboo          string    `json:"taboo,omitempty"`      // For wild Route: mainstream dogma intentionally broken
 	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
+	Scenes         []string  `json:"scenes,omitempty"`     // Optional: concrete Scene IDs (S1, S2...) this route targets
 	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline/specimen verdict
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
@@ -166,6 +190,8 @@ type Run struct {
 	Effect    string    `json:"effect"`
 	Cost      string    `json:"cost,omitempty"` // "S" | "M" | "L" (empty treated as "S")
 	Resolved  bool      `json:"resolved,omitempty"`
+	Scenes    []string  `json:"scenes,omitempty"`  // Optional scene IDs probed in this run
+	Emerges   []string  `json:"emerges,omitempty"` // Optional scene IDs verified as emerged in this run
 	CreatedAt time.Time `json:"created_at"`
 }
 

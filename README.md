@@ -2,9 +2,10 @@
 
 放在实验旁边的科研路线总览笔记本 CLI（纯 Go 零外部依赖，单文件 `.expnote.json` 存储，不介入实验执行流程）。
 
-## 核心心智模型：`Goal -> Route -> Flaw -> Lesson`
+## 核心心智模型：`Goal (+ Scenes S#) -> Route -> Flaw -> Lesson`
 
 科研攻关大目标时，不是平铺一堆零散小假设，而是沿技术路线螺旋演化：
+0. **Scene (`S1`, `S2`...)**：紧贴北极星 `Goal` 的具体现实观察与目标涌现场景（记录 `--obs` 现象/痛点与 `--expect` 期望涌现行为，也可只随手记一句话）。`route` 与 `log` 可选附 `--scenes S1,S2` / `--emerges S1` 轻量追踪覆盖进度，总览自动显影 `未触及 / 探索中 / 已涌现`，仅在 `[BUDGET HINT]` 温和提醒空白场景，不设硬门禁。
 1. **Route (`R1`, `R2`...)**：立一条冲着总目标去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回总目标 `--e2e`；未填 `--e2e` 时自动标为 `雏形·未接端到端`）。
 2. **Flaw (`F1`, `F2`...)**：记录当前路线暴露的核心矛盾，或攻关该矛盾时引出的下层子矛盾（补丁链）。
 3. **Lesson**：当一条路线修不通被 `abandon` 排除时，必须写明 `--lesson` 死因教训，永久留在总览顶部 `[EXCLUDED ROUTES & LESSONS]`（并默认折叠其历史子矛盾），防止重复踩坑。
@@ -40,8 +41,13 @@ go build -o ~/.local/bin/expnote ./cmd/expnote
 # 1. 初始化笔记本（默认 max-depth=3, max-stall=3）
 expnote init "具备自主生长、知识压缩、结构复用与持续学习的世界模型"
 
-# 2. 立一条冲着总目标的技术路线
-expnote route "Transformer + 上下文学习" --e2e "在连续多世界流中直接评估陌生任务交互步数"
+# 1b. 随时把观察到的现实/人类现象与目标行为钉在北极星下方（S1, S2...）
+expnote scene "记忆模糊触发动态重查" \
+  --obs "记忆静态而现实动态；人靠遗忘变模糊触发重查，大模型高置信且无时间感不会自查" \
+  --expect "旧事实随时间自然降置信，不确定时主动核验更新"
+
+# 2. 立一条冲着总目标的技术路线（可选 --scenes S1 声明瞄准的具体场景）
+expnote route "Transformer + 上下文学习" --scenes S1 --e2e "在连续多世界流中直接评估陌生任务交互步数"
 
 # 3. 路线撞出核心矛盾 -> 深入攻关（只有 flaw --under 增加补丁深度）
 expnote flaw "上下文清空后记忆消失、推理期权重不可变" --under R1
@@ -59,6 +65,8 @@ expnote
 expnote status --all
 expnote status --check
 expnote show R1
+expnote show S1
+expnote scene --all
 ```
 
 ## 退出码

@@ -472,6 +472,7 @@ type AddRouteOptions struct {
 	Novelty   string // Wild mode: genuinely new dynamics/mechanism invented beyond existing Lego blocks
 	Taboo     string // Wild mode: which mainstream dogma is intentionally broken
 	Hybrid    string // Optional: cross-species hybridization parents (e.g. "R1+R3")
+	Scenes    string // Optional: comma/space-separated Scene IDs (e.g. "S1,S2") this route targets
 	Tag       string
 	TagWhy    string
 	Candidate bool // When true, register as candidate route without taking focus
@@ -497,6 +498,10 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	novelty := strings.TrimSpace(opts.Novelty)
 	taboo := strings.TrimSpace(opts.Taboo)
 	hybrid := strings.TrimSpace(opts.Hybrid)
+	scenes, err := nb.ParseSceneIDs(opts.Scenes)
+	if err != nil {
+		return nil, err
+	}
 
 	// Wild Mode Anti-Lego Gate: require both --novelty and --taboo on active wild routes.
 	if nb.IsWild() && !opts.Candidate {
@@ -588,6 +593,7 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Novelty:        novelty,
 		Taboo:          taboo,
 		Hybrid:         hybrid,
+		Scenes:         scenes,
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -1092,6 +1098,29 @@ afterSparkHint:
 		}
 	}
 
+	// 5. Gentle blind-spot reminder for concrete scenes with zero live route coverage (no hard gate).
+	if len(nb.Routes()) > 0 {
+		if untouched := nb.UntouchedOpenScenes(); len(untouched) > 0 {
+			maxShow := 3
+			labels := make([]string, 0, maxShow)
+			for i, sc := range untouched {
+				if i >= maxShow {
+					break
+				}
+				labels = append(labels, fmt.Sprintf("%s「%s」", sc.ID, sc.Title))
+			}
+			listing := strings.Join(labels, "、")
+			if len(untouched) > maxShow {
+				listing += fmt.Sprintf(" 等 %d 项", len(untouched))
+			}
+			if phase == PhaseExploit {
+				hints = append(hints, fmt.Sprintf("场景盲区提醒：主路线已过线，但具体场景 %s 尚未被任何在研路线触及，谨防只刷通用指标漏掉真场景（可用 --scenes / --emerges 追踪）。", listing))
+			} else {
+				hints = append(hints, fmt.Sprintf("场景盲区提醒：具体场景 %s 目前 0 在研路线触及；立新路线或跑探针时可对照现象构思机制（route/log 可附 --scenes）。", listing))
+			}
+		}
+	}
+
 	return hints
 }
 
@@ -1100,6 +1129,8 @@ type LogOptions struct {
 	Summary string
 	Effect  string
 	Cost    string // "S" | "M" | "L" (defaults to "S")
+	Scenes  string // Optional: comma/space-separated Scene IDs probed in this run
+	Emerges string // Optional: comma/space-separated Scene IDs verified as emerged (requires EffectSupport)
 	Resolve bool
 }
 
@@ -1108,6 +1139,7 @@ type LogResult struct {
 	Run             Run
 	TriggeredReview bool
 	BudgetWarning   string
+	EmergedScenes   []string
 }
 
 func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
@@ -1155,6 +1187,18 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	if opts.Resolve && effect != EffectSupport {
 		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
 	}
+	probedScenes, err := nb.ParseSceneIDs(opts.Scenes)
+	if err != nil {
+		return nil, err
+	}
+	emergedScenes, err := nb.ParseSceneIDs(opts.Emerges)
+	if err != nil {
+		return nil, err
+	}
+	if len(emergedScenes) > 0 && effect != EffectSupport {
+		return nil, fmt.Errorf("--emerges 只能与 --effect support 搭配使用（只有正向实验证据才能确认场景已涌现）")
+	}
+	allRunScenes := mergeSceneIDs(probedScenes, emergedScenes)
 
 	var budgetWarning string
 	if nb.IsWild() && (cost == CostM || cost == CostL) {
@@ -1178,9 +1222,19 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		Effect:    effect,
 		Cost:      cost,
 		Resolved:  opts.Resolve,
+		Scenes:    allRunScenes,
+		Emerges:   emergedScenes,
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+	for _, sid := range emergedScenes {
+		if sc := nb.FindScene(sid); sc != nil {
+			sc.Status = SceneEmerged
+			sc.VerifiedBy = it.ID
+			sc.Evidence = summary
+			sc.UpdatedAt = now
+		}
+	}
 	it.LastTouchedRun = nb.TotalRuns
 	it.UpdatedAt = now
 	if it.Status == StatusPaused || it.Status == StatusCandidate {
@@ -1260,6 +1314,7 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		Run:             run,
 		TriggeredReview: triggered,
 		BudgetWarning:   budgetWarning,
+		EmergedScenes:   emergedScenes,
 	}, nil
 }
 

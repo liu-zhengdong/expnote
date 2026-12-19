@@ -377,3 +377,97 @@ func TestCLIWildModeWorkflow(t *testing.T) {
 		t.Fatalf("expected normal mode restored:\n%s", out)
 	}
 }
+
+func TestCLISceneAnchorAndLightTrackingWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, ".expnote.json")
+
+	if code, _, errOut := runCLI(t, file, "init", "持续学习与动态世界感知模型"); code != ExitOK {
+		t.Fatalf("init failed (%d): %s", code, errOut)
+	}
+
+	// 1. Add structured scene S1 and one-liner scene S2.
+	code, out, errOut := runCLI(t, file, "scene", "记忆模糊触发动态重查",
+		"--obs", "记忆静态而现实动态；人靠遗忘变模糊触发重查，大模型高置信且无时间感不会自查",
+		"--expect", "旧事实随时间自然降置信，不确定时主动核验更新",
+	)
+	if code != ExitOK {
+		t.Fatalf("scene add S1 failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"[SCENES (具体场景与现象锚点)]", "○ S1 记忆模糊触发动态重查  [未触及]", "现象:", "期望:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in output:\n%s", want, out)
+		}
+	}
+
+	if code, _, errOut := runCLI(t, file, "scene", "随手记一条观察：同类陌生任务越学越快", "--quiet"); code != ExitOK {
+		t.Fatalf("scene add S2 failed (%d): %s", code, errOut)
+	}
+
+	// Updating nonexistent S99 must error instead of creating a scene titled "S99".
+	if code, _, errOut := runCLI(t, file, "scene", "S99", "--obs", "x"); code != ExitError || !strings.Contains(errOut, "未找到") {
+		t.Fatalf("expected ExitError for nonexistent S99, got %d (%s)", code, errOut)
+	}
+
+	// Enrich S2 with --expect.
+	if code, out, errOut := runCLI(t, file, "scene", "S2", "--expect", "第10个陌生任务步数较第1个下降50%"); code != ExitOK || !strings.Contains(out, "下降50%") {
+		t.Fatalf("scene edit S2 failed (%d): %s\n%s", code, errOut, out)
+	}
+
+	// 2. Link S1 in route -> S1 shows 探索中: R1, S2 triggers gentle blind-spot hint (and status --check stays ExitOK!).
+	code, out, errOut = runCLI(t, file, "route", "时间熵衰减记忆场", "--scenes", "S1", "--e2e", "动态事实漂移自动重查率")
+	if code != ExitOK {
+		t.Fatalf("route with --scenes failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"◐ S1 记忆模糊触发动态重查  [探索中: R1]", "目标场景: S1", "场景盲区提醒", "S2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in route output:\n%s", want, out)
+		}
+	}
+	if code, _, errOut := runCLI(t, file, "status", "--check"); code != ExitOK {
+		t.Fatalf("scene blind spot must not trigger hard gate exit 2, got %d (%s)", code, errOut)
+	}
+
+	// 3. Log support with --emerges S1 -> S1 turns into ✓ 已涌现: R1.
+	code, out, errOut = runCLI(t, file, "log", "R1", "时间间隔拉长后旧事实自动降置信并触发重查", "--effect", "support", "--cost", "M", "--emerges", "S1")
+	if code != ExitOK {
+		t.Fatalf("log with --emerges failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"✓ 已证实具体场景涌现: S1", "✓ S1 记忆模糊触发动态重查  [已涌现: R1]"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in log output:\n%s", want, out)
+		}
+	}
+
+	// 4. `expnote show S1` displays full observation, evidence, coverage, and linked runs.
+	code, out, errOut = runCLI(t, file, "show", "S1")
+	if code != ExitOK {
+		t.Fatalf("show S1 failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"S1 [具体场景/现象锚点]", "观察现象:", "验证节点: R1", "[COVERAGE]", "在研/活跃路线: R1", "[LINKED RUNS (1)]", "+emerged"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in show S1 output:\n%s", want, out)
+		}
+	}
+
+	// 5. Retire S2 hides it from default overview, visible with `--all` and `scene --all`.
+	code, _, errOut = runCLI(t, file, "scene", "S2", "--retire", "暂移至二期验证")
+	if code != ExitOK {
+		t.Fatalf("retire S2 failed (%d): %s", code, errOut)
+	}
+	code, out, errOut = runCLI(t, file, "status")
+	if code != ExitOK {
+		t.Fatalf("status after retire failed (%d): %s", code, errOut)
+	}
+	if strings.Contains(out, "S2") {
+		t.Fatalf("expected retired S2 hidden in default overview:\n%s", out)
+	}
+	code, out, errOut = runCLI(t, file, "status", "--all")
+	if code != ExitOK || !strings.Contains(out, "× S2") || !strings.Contains(out, "暂移至二期验证") {
+		t.Fatalf("expected retired S2 in `status --all`, got (%d): %s\n%s", code, errOut, out)
+	}
+	code, out, errOut = runCLI(t, file, "scene", "--all")
+	if code != ExitOK || !strings.Contains(out, "× S2") || !strings.Contains(out, "暂移至二期验证") {
+		t.Fatalf("expected retired S2 in `scene --all`, got (%d): %s\n%s", code, errOut, out)
+	}
+}

@@ -40,6 +40,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdInit(filePath, subArgs, stdout, stderr)
 	case "status", "st":
 		return cmdStatus(filePath, subArgs, stdout, stderr)
+	case "scene", "scenes":
+		return cmdScene(filePath, subArgs, stdout, stderr)
 	case "route":
 		return cmdRoute(filePath, subArgs, stdout, stderr)
 	case "flaw":
@@ -240,20 +242,21 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	novelty := fs.String("novelty", "", "WILD 模式必填：剥掉现成模块名后，真正新造了什么数学/物理计算动力学")
 	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎了哪条主流教条（如禁外层AdamW/禁全局反传/禁softmax）")
 	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3 或 统计物理+发育生物）")
+	scenes := fs.String("scenes", "", "该路线瞄准的具体场景/现象锚点 ID（逗号分隔，如 S1,S2）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "tag": true, "why": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--scenes S1,S2] [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -272,6 +275,7 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		Novelty:   *novelty,
 		Taboo:     *taboo,
 		Hybrid:    *hybrid,
+		Scenes:    *scenes,
 		Tag:       *tag,
 		TagWhy:    *why,
 		Candidate: *candidate,
@@ -339,6 +343,8 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
 	cost := fs.String("cost", store.CostS, "实验成本档位: S(快探针) | M(中等验证) | L(重算力/正式卷)")
+	scenes := fs.String("scenes", "", "本次实验触及/探测的具体场景 ID（逗号分隔，如 S1,S2）")
+	emerges := fs.String("emerges", "", "本次正向实验证实已涌现的具体场景 ID（逗号分隔，仅配合 support）")
 	sparks := fs.String("sparks", "", "顺手向另一路线/节点挂一条跨路火花（目标 ID，如 R3）")
 	sparkNote := fs.String("spark-note", "", "跨路火花说明（省略时默认复用本次实验结论）")
 	resolve := fs.Bool("resolve", false, "标记该矛盾已解决或该路线已跑通目标（仅配合 support）")
@@ -346,14 +352,14 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"effect": true, "cost": true, "sparks": true, "spark-note": true},
+		map[string]bool{"effect": true, "cost": true, "scenes": true, "emerges": true, "sparks": true, "spark-note": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	pos := fs.Args()
 	if len(pos) < 2 || strings.TrimSpace(*effect) == "" {
-		fmt.Fprintln(stderr, "用法: expnote log <R#|F#> \"做了什么与结果\" --effect support|refute|inconclusive [--cost S|M|L] [--resolve]")
+		fmt.Fprintln(stderr, "用法: expnote log <R#|F#> \"做了什么与结果\" --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--resolve]")
 		return ExitError
 	}
 	itemID := pos[0]
@@ -370,6 +376,8 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 		Summary: summary,
 		Effect:  *effect,
 		Cost:    *cost,
+		Scenes:  *scenes,
+		Emerges: *emerges,
 		Resolve: *resolve,
 	})
 	if err != nil {
@@ -397,6 +405,9 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 		resolvedText = " (已标为 resolved)"
 	}
 	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s | %s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, res.Run.EffectiveCost(), resolvedText, res.Run.Summary)
+	if len(res.EmergedScenes) > 0 {
+		fmt.Fprintf(stdout, "✓ 已证实具体场景涌现: %s\n", strings.Join(res.EmergedScenes, ", "))
+	}
 	if sparkMsg != "" {
 		fmt.Fprint(stdout, sparkMsg)
 	}
@@ -642,9 +653,206 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdScene(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("scene", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	obs := fs.String("obs", "", "观察到的现实/人类现象或现有模型痛点")
+	expect := fs.String("expect", "", "期望系统涌现出的目标行为")
+	titleFlag := fs.String("title", "", "更新已有场景的标题（配合 S# 使用）")
+	emerge := fs.Bool("emerge", false, "标记指定场景已实测涌现（配合 S# 使用）")
+	by := fs.String("by", "", "标记已涌现时的验证路线或矛盾 ID（如 R3）")
+	evidence := fs.String("evidence", "", "标记已涌现时的实测证据，或归档原因")
+	retire := fs.Bool("retire", false, "归档指定场景（从默认总览隐藏，保留历史）")
+	reopen := fs.Bool("reopen", false, "将已涌现或已归档场景恢复为待验证")
+	all := fs.Bool("all", false, "查看列表时包含已归档场景")
+	quiet := fs.Bool("quiet", false, "修改后不自动附带打印全局总览")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"emerge": true, "retire": true, "reopen": true, "all": true, "quiet": true, "h": true, "help": true},
+		map[string]bool{"obs": true, "expect": true, "title": true, "by": true, "evidence": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	pos := fs.Args()
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	// No positional args and no mutation flags => list scenes.
+	if len(pos) == 0 && !visited["title"] && !visited["obs"] && !visited["expect"] && !*emerge && !*retire && !*reopen {
+		RenderSceneList(stdout, nb, *all)
+		return ExitOK
+	}
+
+	// Check mutually exclusive state transitions.
+	stateActions := 0
+	if *emerge {
+		stateActions++
+	}
+	if *retire {
+		stateActions++
+	}
+	if *reopen {
+		stateActions++
+	}
+	if stateActions > 1 {
+		fmt.Fprintln(stderr, "错误: --emerge、--retire 与 --reopen 不能同时使用")
+		return ExitError
+	}
+
+	// Branch 1: Targeting an existing scene ID (e.g. `expnote scene S1 ...`).
+	if len(pos) > 0 && store.IsSceneIDFormat(pos[0]) {
+		sceneID := pos[0]
+		extraText := strings.TrimSpace(strings.Join(pos[1:], " "))
+
+		if *emerge {
+			ev := strings.TrimSpace(*evidence)
+			if ev == "" {
+				ev = extraText
+			}
+			sc, err := nb.MarkSceneEmerged(sceneID, *by, ev)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			bySuffix := ""
+			if sc.VerifiedBy != "" {
+				bySuffix = fmt.Sprintf("（由 %s 验证）", sc.VerifiedBy)
+			}
+			fmt.Fprintf(stdout, "✓ 已标记场景 %s 涌现%s: %s\n", sc.ID, bySuffix, sc.Title)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, nb)
+			}
+			return ExitOK
+		}
+
+		if *retire {
+			reason := strings.TrimSpace(*evidence)
+			if reason == "" {
+				reason = extraText
+			}
+			sc, err := nb.RetireScene(sceneID, reason)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(stdout, "已归档场景 %s: %s\n", sc.ID, sc.Title)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, nb)
+			}
+			return ExitOK
+		}
+
+		if *reopen {
+			sc, err := nb.ReopenScene(sceneID)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(stdout, "已恢复场景 %s 为待验证: %s\n", sc.ID, sc.Title)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, nb)
+			}
+			return ExitOK
+		}
+
+		// Bare `expnote scene S1` with no edit flags => show detail view.
+		if !visited["title"] && !visited["obs"] && !visited["expect"] && extraText == "" {
+			sc := nb.FindScene(sceneID)
+			if sc == nil {
+				fmt.Fprintf(stderr, "错误: 未找到具体场景 %q\n", sceneID)
+				return ExitError
+			}
+			RenderSceneDetail(stdout, nb, sc)
+			return ExitOK
+		}
+
+		sc, err := nb.UpdateScene(store.UpdateSceneOptions{
+			ID:          sceneID,
+			Title:       *titleFlag,
+			Observed:    *obs,
+			Expected:    *expect,
+			SetTitle:    visited["title"],
+			SetObserved: visited["obs"],
+			SetExpected: visited["expect"],
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		if err := store.Save(path, nb); err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已更新场景 %s: %s\n", sc.ID, sc.Title)
+		if !*quiet {
+			fmt.Fprintln(stdout)
+			RenderOverview(stdout, nb)
+		}
+		return ExitOK
+	}
+
+	// Branch 2: Creating a new scene.
+	if *emerge || *retire || *reopen || visited["by"] {
+		fmt.Fprintln(stderr, "用法: expnote scene <S#> --emerge [--by R#] [--evidence \"...\"] | --retire [\"原因\"] | --reopen")
+		return ExitError
+	}
+	title := strings.TrimSpace(strings.Join(pos, " "))
+	if title == "" {
+		title = strings.TrimSpace(*titleFlag)
+	}
+	if title == "" {
+		fmt.Fprintln(stderr, "用法: expnote scene \"场景标题或观察\" [--obs \"观察到的现象/痛点\"] [--expect \"期望涌现的行为\"]")
+		return ExitError
+	}
+	sc, err := nb.AddScene(store.AddSceneOptions{
+		Title:    title,
+		Observed: *obs,
+		Expected: *expect,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "已记录具体场景 %s: %s\n", sc.ID, sc.Title)
+	if !*quiet {
+		fmt.Fprintln(stdout)
+		RenderOverview(stdout, nb)
+	}
+	return ExitOK
+}
+
 func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote show <R#|F#>")
+		fmt.Fprintln(stderr, "用法: expnote show <R#|F#|S#>")
 		return ExitError
 	}
 	_, nb, err := loadNotebook(filePath)
@@ -652,9 +860,13 @@ func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
+	if sc := nb.FindScene(args[0]); sc != nil {
+		RenderSceneDetail(stdout, nb, sc)
+		return ExitOK
+	}
 	it := nb.FindItem(args[0])
 	if it == nil {
-		fmt.Fprintf(stderr, "错误: 未找到路线或矛盾 %q\n", args[0])
+		fmt.Fprintf(stderr, "错误: 未找到路线、矛盾或场景 %q\n", args[0])
 		return ExitError
 	}
 	RenderItemDetail(stdout, nb, it)
@@ -698,16 +910,20 @@ func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) in
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `expnote - 放在实验旁边的科研路线总览笔记本 CLI
 
-模型: Goal -> Route(R#) -> Flaw(F#) -> Lesson(排除死因)
+模型: Goal (+ Scenes S#) -> Route(R#) -> Flaw(F#) -> Lesson(排除死因)
 
 用法:
   expnote [--file path]                     查看一屏科研路线总览（等价于 status）
   expnote init "研究总目标"                 在当前目录初始化 .expnote.json
           [--mode normal|wild] [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--wild-route-runs 2] [--max-paradigm-routes 3] [--stale-potential 5] [--force]
+  expnote scene ["场景标题或观察"]          记录/查看锚定北极星的具体现象与目标场景 (S1, S2...)
+          [--obs "观察到的现象/现有痛点"] [--expect "期望系统涌现的行为"] [--all]
+  expnote scene <S#> [--title/--obs/--expect] [--emerge --by R# --evidence "..."] [--retire "原因"] [--reopen]
+                                            查看、补充、标记已涌现或归档具体场景
   expnote mode [normal|wild]                查看或切换探索模式（wild=癫狂跨学科求新模式，强制 --novelty/--taboo，2 轮 S 档闪电验活）
   expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
   expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
-          [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
+          [--scenes S1,S2] [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
           [--breaks "打破的物理不变件"] [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
           [--tag potential|interesting --why "..."] [--candidate]
   expnote audit --invariants "..." --bottleneck "..." [--by codex]
@@ -716,7 +932,7 @@ func printHelp(w io.Writer) {
           [--tag potential|interesting --why "..."] [--no-focus]
                                             在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)
   expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览与预算提示）
-          --effect support|refute|inconclusive [--cost S|M|L] [--sparks <目标ID>] [--resolve] [--quiet]
+          --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--sparks <目标ID>] [--resolve] [--quiet]
   expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
                                             更新高潜力/有趣标记
   expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
@@ -724,7 +940,7 @@ func printHelp(w io.Writer) {
   expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive>
           [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
                                             红灯/触顶/深挖/复活时的显式决策（freeze 封存赛马基线与 abandon 均须写 --lesson）
-  expnote show <R#|F#>                      查看单条路线或矛盾的完整实验与决策历史
+  expnote show <R#|F#|S#>                   查看单条路线、矛盾或具体场景的完整记录与关联历史
   expnote alpha [delta_key]                 查看公共库 proven_deltas 团队超越公开基线的私有实证增量与源码入口
 
 退出码:

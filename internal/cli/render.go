@@ -31,6 +31,9 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 	fmt.Fprintf(w, "  %sphase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
 		modeText, nb.ResearchPhase(), nb.TotalRuns, nb.TotalRuns-nb.LastGoalMove, nb.Config.MaxDepth, nb.Config.MaxStall, nb.EffectiveMaxRouteRuns())
 
+	// 0. Concrete Scenes / Phenomena anchoring the Goal
+	renderScenesSection(w, nb, opts)
+
 	// 1. You Are Here
 	if focus := nb.FindItem(nb.FocusID); focus != nil {
 		chain := nb.PathToRoot(focus.ID)
@@ -308,6 +311,9 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	if r.Ceiling != "" {
 		fmt.Fprintf(w, "     ↳ 架构天花板: %s\n", r.Ceiling)
 	}
+	if len(r.Scenes) > 0 {
+		fmt.Fprintf(w, "     ↳ 目标场景: %s\n", strings.Join(r.Scenes, ", "))
+	}
 	for _, sp := range r.Sparks {
 		if sp.Status == store.SparkOpen && sp.FromID != r.RevivedFrom {
 			fmt.Fprintf(w, "     💡 跨路火花 (来自 %s): %s\n", sp.FromID, sp.Note)
@@ -443,6 +449,9 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 	if it.Ceiling != "" {
 		fmt.Fprintf(w, "  架构天花板自检: %s\n", it.Ceiling)
 	}
+	if len(it.Scenes) > 0 {
+		fmt.Fprintf(w, "  目标场景: %s\n", strings.Join(it.Scenes, ", "))
+	}
 	if it.Lesson != "" {
 		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
 	}
@@ -481,7 +490,13 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 	for _, r := range it.Runs {
 		v := ""
 		if r.Resolved {
-			v = " +resolved"
+			v += " +resolved"
+		}
+		if len(r.Scenes) > 0 {
+			v += " scenes:" + strings.Join(r.Scenes, ",")
+		}
+		if len(r.Emerges) > 0 {
+			v += " +emerges:" + strings.Join(r.Emerges, ",")
 		}
 		fmt.Fprintf(w, "  #%d [%s | %s%s] %s\n", r.Seq, r.Effect, r.EffectiveCost(), v, r.Summary)
 	}
@@ -522,6 +537,143 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 			}
 			fmt.Fprintf(w, "  #%d %s %s%s | 理由: %s\n", d.Seq, d.ItemID, d.Action, extra, d.Reason)
 		}
+	}
+}
+
+func renderScenesSection(w io.Writer, nb *store.Notebook, opts RenderOptions) {
+	var visible []*store.Scene
+	for _, sc := range nb.Scenes {
+		if sc.Status == store.SceneRetired && !opts.ExpandClosed {
+			continue
+		}
+		visible = append(visible, sc)
+	}
+	if len(visible) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n[SCENES (具体场景与现象锚点)]\n")
+	for _, sc := range visible {
+		glyph, badge := sceneStatusDisplay(nb, sc)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, sc.ID, sc.Title, badge)
+		showBody := sc.Status == store.SceneOpen || opts.ExpandClosed
+		if showBody {
+			if sc.Observed != "" {
+				fmt.Fprintf(w, "      现象: %s\n", sc.Observed)
+			}
+			if sc.Expected != "" {
+				fmt.Fprintf(w, "      期望: %s\n", sc.Expected)
+			}
+		}
+		if opts.ExpandClosed && sc.Evidence != "" {
+			label := "证据"
+			if sc.Status == store.SceneRetired {
+				label = "归档原因"
+			}
+			fmt.Fprintf(w, "      %s: %s\n", label, sc.Evidence)
+		}
+	}
+}
+
+func sceneStatusDisplay(nb *store.Notebook, sc *store.Scene) (string, string) {
+	switch sc.Status {
+	case store.SceneEmerged:
+		if sc.VerifiedBy != "" {
+			return "✓", fmt.Sprintf("已涌现: %s", sc.VerifiedBy)
+		}
+		return "✓", "已涌现"
+	case store.SceneRetired:
+		return "×", "已归档"
+	default:
+		cov := nb.CoverageForScene(sc.ID)
+		if len(cov.LiveRoutes) > 0 {
+			return "◐", fmt.Sprintf("探索中: %s", strings.Join(cov.LiveRoutes, ","))
+		}
+		if len(cov.ClosedRoutes) > 0 {
+			return "○", fmt.Sprintf("未触及 | 曾试: %s", strings.Join(cov.ClosedRoutes, ","))
+		}
+		return "○", "未触及"
+	}
+}
+
+// RenderSceneList prints all concrete scenes (used by `expnote scene`).
+func RenderSceneList(w io.Writer, nb *store.Notebook, includeRetired bool) {
+	var list []*store.Scene
+	for _, sc := range nb.Scenes {
+		if sc.Status == store.SceneRetired && !includeRetired {
+			continue
+		}
+		list = append(list, sc)
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(w, "(暂无具体场景记录；可用 expnote scene \"场景标题\" --obs \"观察到的现象\" --expect \"期望涌现的行为\" 添加)")
+		return
+	}
+	fmt.Fprintf(w, "[SCENES (具体场景与现象锚点 | %d)]\n", len(list))
+	for _, sc := range list {
+		glyph, badge := sceneStatusDisplay(nb, sc)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, sc.ID, sc.Title, badge)
+		if sc.Observed != "" {
+			fmt.Fprintf(w, "      现象: %s\n", sc.Observed)
+		}
+		if sc.Expected != "" {
+			fmt.Fprintf(w, "      期望: %s\n", sc.Expected)
+		}
+		if sc.Evidence != "" {
+			label := "实测证据"
+			if sc.Status == store.SceneRetired {
+				label = "归档原因"
+			}
+			fmt.Fprintf(w, "      %s: %s\n", label, sc.Evidence)
+		}
+	}
+}
+
+// RenderSceneDetail prints full details and route/run linkage for a single Scene (`expnote show S1`).
+func RenderSceneDetail(w io.Writer, nb *store.Notebook, sc *store.Scene) {
+	_, badge := sceneStatusDisplay(nb, sc)
+	fmt.Fprintf(w, "%s [具体场景/现象锚点]: %s\n", sc.ID, sc.Title)
+	fmt.Fprintf(w, "  状态: %s\n", badge)
+	if sc.Observed != "" {
+		fmt.Fprintf(w, "  观察现象: %s\n", sc.Observed)
+	}
+	if sc.Expected != "" {
+		fmt.Fprintf(w, "  期望行为: %s\n", sc.Expected)
+	}
+	if sc.VerifiedBy != "" {
+		fmt.Fprintf(w, "  验证节点: %s\n", sc.VerifiedBy)
+	}
+	if sc.Evidence != "" {
+		label := "实测证据"
+		if sc.Status == store.SceneRetired {
+			label = "归档原因"
+		}
+		fmt.Fprintf(w, "  %s: %s\n", label, sc.Evidence)
+	}
+
+	cov := nb.CoverageForScene(sc.ID)
+	fmt.Fprintf(w, "\n[COVERAGE]\n")
+	if len(cov.LiveRoutes) == 0 && len(cov.ClosedRoutes) == 0 {
+		fmt.Fprintf(w, "  (暂无路线触及该场景)\n")
+	} else {
+		if len(cov.LiveRoutes) > 0 {
+			fmt.Fprintf(w, "  在研/活跃路线: %s\n", strings.Join(cov.LiveRoutes, ", "))
+		}
+		if len(cov.ClosedRoutes) > 0 {
+			fmt.Fprintf(w, "  历史已闭路线:  %s\n", strings.Join(cov.ClosedRoutes, ", "))
+		}
+	}
+
+	refs := nb.RunsForScene(sc.ID)
+	fmt.Fprintf(w, "\n[LINKED RUNS (%d)]\n", len(refs))
+	if len(refs) == 0 {
+		fmt.Fprintf(w, "  (暂无关联实验记录)\n")
+	}
+	for _, ref := range refs {
+		em := ""
+		if ref.Emerged {
+			em = " +emerged"
+		}
+		fmt.Fprintf(w, "  #%d %s [%s | %s%s] %s\n", ref.Run.Seq, ref.ItemID, ref.Run.Effect, ref.Run.EffectiveCost(), em, ref.Run.Summary)
 	}
 }
 

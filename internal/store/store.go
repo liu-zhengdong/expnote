@@ -104,6 +104,9 @@ func normalizeNotebook(nb *Notebook) {
 	if nb.Items == nil {
 		nb.Items = []*Item{}
 	}
+	if nb.NextSSeq < len(nb.Scenes) {
+		nb.NextSSeq = len(nb.Scenes)
+	}
 }
 
 // Save atomically writes the notebook JSON to disk.

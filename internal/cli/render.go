@@ -147,6 +147,9 @@ func RenderOverviewWithOptions(w io.Writer, nb *store.Notebook, opts RenderOptio
 		}
 	}
 
+	// 2c. Project-Local Positive Deltas (reusable weapons salvaged from routes/runs)
+	renderDeltasSection(w, nb, opts)
+
 	// 3. Active & Candidate Routes
 	fmt.Fprintf(w, "\n[ROUTES]\n")
 	if len(live) == 0 {
@@ -314,6 +317,9 @@ func renderLiveRoute(w io.Writer, nb *store.Notebook, r *store.Item, opts Render
 	if len(r.Scenes) > 0 {
 		fmt.Fprintf(w, "     ↳ 目标场景: %s\n", strings.Join(r.Scenes, ", "))
 	}
+	if len(r.UsesDeltas) > 0 {
+		fmt.Fprintf(w, "     ↳ 复用武器: %s\n", strings.Join(r.UsesDeltas, ", "))
+	}
 	for _, sp := range r.Sparks {
 		if sp.Status == store.SparkOpen && sp.FromID != r.RevivedFrom {
 			fmt.Fprintf(w, "     💡 跨路火花 (来自 %s): %s\n", sp.FromID, sp.Note)
@@ -451,6 +457,9 @@ func RenderItemDetail(w io.Writer, nb *store.Notebook, it *store.Item) {
 	}
 	if len(it.Scenes) > 0 {
 		fmt.Fprintf(w, "  目标场景: %s\n", strings.Join(it.Scenes, ", "))
+	}
+	if len(it.UsesDeltas) > 0 {
+		fmt.Fprintf(w, "  复用本仓武器: %s\n", strings.Join(it.UsesDeltas, ", "))
 	}
 	if it.Lesson != "" {
 		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
@@ -674,6 +683,142 @@ func RenderSceneDetail(w io.Writer, nb *store.Notebook, sc *store.Scene) {
 			em = " +emerged"
 		}
 		fmt.Fprintf(w, "  #%d %s [%s | %s%s] %s\n", ref.Run.Seq, ref.ItemID, ref.Run.Effect, ref.Run.EffectiveCost(), em, ref.Run.Summary)
+	}
+}
+
+func renderDeltasSection(w io.Writer, nb *store.Notebook, opts RenderOptions) {
+	var visible []*store.Delta
+	for _, d := range nb.Deltas {
+		if d.Status == store.DeltaRetired && !opts.ExpandClosed {
+			continue
+		}
+		visible = append(visible, d)
+	}
+	if len(visible) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n[DELTAS (本仓正向小武器)]\n")
+	for _, d := range visible {
+		glyph, badge := deltaStatusDisplay(nb, d)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, d.ID, d.Title, badge)
+		showBody := d.Status == store.DeltaActive || opts.ExpandClosed
+		if showBody {
+			if d.Gain != "" {
+				fmt.Fprintf(w, "      收益: %s\n", d.Gain)
+			}
+			var sub []string
+			if d.Scope != "" {
+				sub = append(sub, "边界: "+d.Scope)
+			}
+			if d.CodeRef != "" {
+				sub = append(sub, "代码: "+d.CodeRef)
+			}
+			if len(sub) > 0 {
+				fmt.Fprintf(w, "      %s\n", strings.Join(sub, " | "))
+			}
+		}
+		if opts.ExpandClosed && d.Status == store.DeltaRetired && d.RetireNote != "" {
+			fmt.Fprintf(w, "      归档原因: %s\n", d.RetireNote)
+		}
+	}
+}
+
+func deltaStatusDisplay(nb *store.Notebook, d *store.Delta) (string, string) {
+	var parts []string
+	if d.FromID != "" {
+		parts = append(parts, "来自 "+d.FromID)
+	}
+	switch d.Status {
+	case store.DeltaPromoted:
+		if d.PromotedKey != "" {
+			parts = append(parts, "已晋升: "+d.PromotedKey)
+		} else {
+			parts = append(parts, "已晋升公共库")
+		}
+		return "◆", strings.Join(parts, " | ")
+	case store.DeltaRetired:
+		parts = append(parts, "已归档")
+		return "×", strings.Join(parts, " | ")
+	default:
+		usage := nb.UsageForDelta(d.ID)
+		if len(usage.LiveRoutes) > 0 {
+			parts = append(parts, "被 "+strings.Join(usage.LiveRoutes, ",")+" 复用")
+		} else if len(usage.ClosedRoutes) > 0 {
+			parts = append(parts, "待复用 | 曾被 "+strings.Join(usage.ClosedRoutes, ",")+" 复用")
+		} else {
+			parts = append(parts, "待复用")
+		}
+		return "◈", strings.Join(parts, " | ")
+	}
+}
+
+// RenderDeltaList prints all project-local positive deltas (`expnote delta`).
+func RenderDeltaList(w io.Writer, nb *store.Notebook, includeRetired bool) {
+	var list []*store.Delta
+	for _, d := range nb.Deltas {
+		if d.Status == store.DeltaRetired && !includeRetired {
+			continue
+		}
+		list = append(list, d)
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(w, "(本仓暂无正向小武器；可用 expnote delta \"小武器名\" --from R1 --gain \"实测收益\" --scope \"边界\" --code \"路径\" 沉淀)")
+		return
+	}
+	fmt.Fprintf(w, "[DELTAS (本仓正向小武器 | %d)]\n", len(list))
+	for _, d := range list {
+		glyph, badge := deltaStatusDisplay(nb, d)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, d.ID, d.Title, badge)
+		if d.Gain != "" {
+			fmt.Fprintf(w, "      收益: %s\n", d.Gain)
+		}
+		if d.Scope != "" {
+			fmt.Fprintf(w, "      边界: %s\n", d.Scope)
+		}
+		if d.CodeRef != "" {
+			fmt.Fprintf(w, "      代码: %s\n", d.CodeRef)
+		}
+		if d.Status == store.DeltaRetired && d.RetireNote != "" {
+			fmt.Fprintf(w, "      归档原因: %s\n", d.RetireNote)
+		}
+	}
+}
+
+// RenderDeltaDetail prints full info and reuse history for a single local Delta (`expnote show D1`).
+func RenderDeltaDetail(w io.Writer, nb *store.Notebook, d *store.Delta) {
+	_, badge := deltaStatusDisplay(nb, d)
+	fmt.Fprintf(w, "%s [本仓正向小武器]: %s\n", d.ID, d.Title)
+	fmt.Fprintf(w, "  状态: %s\n", badge)
+	if d.FromID != "" {
+		fmt.Fprintf(w, "  来源节点: %s\n", d.FromID)
+	}
+	if d.Gain != "" {
+		fmt.Fprintf(w, "  实测收益: %s\n", d.Gain)
+	}
+	if d.Scope != "" {
+		fmt.Fprintf(w, "  适用边界: %s\n", d.Scope)
+	}
+	if d.CodeRef != "" {
+		fmt.Fprintf(w, "  源码入口: %s\n", d.CodeRef)
+	}
+	if d.PromotedKey != "" {
+		fmt.Fprintf(w, "  公共库键: %s (proven_deltas)\n", d.PromotedKey)
+	}
+	if d.RetireNote != "" {
+		fmt.Fprintf(w, "  归档原因: %s\n", d.RetireNote)
+	}
+
+	usage := nb.UsageForDelta(d.ID)
+	fmt.Fprintf(w, "\n[REUSE]\n")
+	if len(usage.LiveRoutes) == 0 && len(usage.ClosedRoutes) == 0 {
+		fmt.Fprintf(w, "  (暂无后续路线声明复用；立新路线时可附 --deltas %s)\n", d.ID)
+	} else {
+		if len(usage.LiveRoutes) > 0 {
+			fmt.Fprintf(w, "  在研复用路线: %s\n", strings.Join(usage.LiveRoutes, ", "))
+		}
+		if len(usage.ClosedRoutes) > 0 {
+			fmt.Fprintf(w, "  历史复用路线: %s\n", strings.Join(usage.ClosedRoutes, ", "))
+		}
 	}
 }
 

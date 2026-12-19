@@ -2,13 +2,15 @@
 
 放在实验旁边的科研路线总览笔记本 CLI（纯 Go 零外部依赖，单文件 `.expnote.json` 存储，不介入实验执行流程）。
 
-## 核心心智模型：`Goal (+ Scenes S#) -> Route -> Flaw -> Lesson`
+## 核心心智模型：`Goal (+ Scenes S#) -> Route -> Flaw -> Lesson + Delta (D#)`
 
 科研攻关大目标时，不是平铺一堆零散小假设，而是沿技术路线螺旋演化：
 0. **Scene (`S1`, `S2`...)**：紧贴北极星 `Goal` 的具体现实观察与目标涌现场景（记录 `--obs` 现象/痛点与 `--expect` 期望涌现行为，也可只随手记一句话）。`route` 与 `log` 可选附 `--scenes S1,S2` / `--emerges S1` 轻量追踪覆盖进度，总览自动显影 `未触及 / 探索中 / 已涌现`，仅在 `[BUDGET HINT]` 温和提醒空白场景，不设硬门禁。
-1. **Route (`R1`, `R2`...)**：立一条冲着总目标去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回总目标 `--e2e`；未填 `--e2e` 时自动标为 `雏形·未接端到端`）。
+1. **Route (`R1`, `R2`...)**：立一条冲着总目标去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回总目标 `--e2e`、瞄准的场景 `--scenes` 与复用的本仓小武器 `--deltas`；未填 `--e2e` 时自动标为 `雏形·未接端到端`）。
 2. **Flaw (`F1`, `F2`...)**：记录当前路线暴露的核心矛盾，或攻关该矛盾时引出的下层子矛盾（补丁链）。
-3. **Lesson**：当一条路线修不通被 `abandon` 排除时，必须写明 `--lesson` 死因教训，永久留在总览顶部 `[EXCLUDED ROUTES & LESSONS]`（并默认折叠其历史子矛盾），防止重复踩坑。
+3. **Lesson（负资产）与 Delta (`D1`, `D2`... 正向小武器)**：
+   - **Lesson**：当一条路线修不通被 `abandon` 排除时，必须写明 `--lesson` 死因教训，永久留在总览顶部 `[EXCLUDED ROUTES & LESSONS]`（并默认折叠其历史子矛盾），防止重复踩坑。
+   - **Delta (`D1`, `D2`...)**：哪怕某条路线 `R1` 整体走不通被排除或封存，从中拆出来的厉害小机制/正向组件用 `expnote delta "小武器名" --from R1 --gain "..." --scope "..." --code "..."` 沉淀到 `[DELTAS]`，供后续新路线通过 `route --deltas D1` 复用（未复用时仅温和提醒，不设硬门禁）；当它经受控实验打赢公开强基线后，可执行 `expnote delta D1 --promote --key ALPHA-XXX --domain ... --beats "..."` 一键晋升并回读核验写入猫咖公共库 `proven_deltas`！
 4. **轻门禁（只管笔记本记账，不碰训练脚本）**：
    - 限制单条路线上的未解决矛盾/补丁深度（默认 `3`），以及 **`0->1` 期单条路线的累计探索轮次硬上限（默认 `4` 轮）**。
    - 触及单路线硬上限且尚未通过无卡顿 `M/L` 档端到端突破时，**剥夺自批 `continue` 续命权**（返回退出码 `2`），强制执行 `decide R# freeze --lesson "实测战绩与架构天花板"` 封存为 `[BASELINES]` 赛马对照基线（或 `abandon` 排除），再立结构机制根本不同的新路线同台赛马。
@@ -56,9 +58,10 @@ expnote flaw "外挂检索记忆库造成长程干扰" --under F1
 # 4. 记录实验证据（--cost S|M|L 默认 S；--resolve 才会把矛盾标为已解决从而释放深度）
 expnote log F2 "压缩索引后仍出现近邻检索碰撞" --effect refute --cost S
 
-# 5. 修不动时承认本质死结、沉淀教训并切去新路线
+# 5. 修不动时承认本质死结、沉淀教训；若 R1 里有值得保留的正向小武器，顺手拆成 D1 供新路线复用
 expnote decide R1 abandon --lesson "推理期权重固化，外挂检索越补越重"
-expnote route "推理期可变权重的端到端在线学习器" --solves "绕开 R1 推理期权重不可变" --e2e "直接测 1->100 陌生任务交互递减曲线"
+expnote delta "时间熵不确定性衰减门" --from R1 --gain "动态事实漂移重查召回 +34%" --scope "单流事实流已测" --code "src/mem/decay.py:18"
+expnote route "推理期可变权重的端到端在线学习器" --solves "绕开 R1 推理期权重不可变" --deltas D1 --e2e "直接测 1->100 陌生任务交互递减曲线"
 
 # 6. 随时一屏总览（默认折叠已排除路线子树，--all 展开）
 expnote
@@ -66,7 +69,9 @@ expnote status --all
 expnote status --check
 expnote show R1
 expnote show S1
+expnote show D1
 expnote scene --all
+expnote delta --all
 ```
 
 ## 退出码

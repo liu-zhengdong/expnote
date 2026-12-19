@@ -42,6 +42,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdStatus(filePath, subArgs, stdout, stderr)
 	case "scene", "scenes":
 		return cmdScene(filePath, subArgs, stdout, stderr)
+	case "delta", "deltas":
+		return cmdDelta(filePath, subArgs, stdout, stderr)
 	case "route":
 		return cmdRoute(filePath, subArgs, stdout, stderr)
 	case "flaw":
@@ -243,20 +245,21 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎了哪条主流教条（如禁外层AdamW/禁全局反传/禁softmax）")
 	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3 或 统计物理+发育生物）")
 	scenes := fs.String("scenes", "", "该路线瞄准的具体场景/现象锚点 ID（逗号分隔，如 S1,S2）")
+	deltas := fs.String("deltas", "", "该路线复用的本仓正向小武器 ID（逗号分隔，如 D1,D2）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "tag": true, "why": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "deltas": true, "tag": true, "why": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--scenes S1,S2] [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--scenes S1,S2] [--deltas D1,D2] [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
 		return ExitError
 	}
 
@@ -276,6 +279,7 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 		Taboo:     *taboo,
 		Hybrid:    *hybrid,
 		Scenes:    *scenes,
+		Deltas:    *deltas,
 		Tag:       *tag,
 		TagWhy:    *why,
 		Candidate: *candidate,
@@ -850,9 +854,221 @@ func cmdScene(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+func cmdDelta(filePath string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("delta", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("from", "", "拆解出来的来源路线或矛盾 ID（如 R1、F3）")
+	gain := fs.String("gain", "", "实测收益/为什么这个小机制很厉害")
+	scope := fs.String("scope", "", "诚实适用边界/注意事项")
+	codeRef := fs.String("code", "", "源码/模块/commit 复用入口（如 src/mem.py:42）")
+	titleFlag := fs.String("title", "", "更新已有小武器的名称（配合 D# 使用）")
+	promote := fs.Bool("promote", false, "将已打赢公开强基线的本仓小武器一键晋升至公共库 proven_deltas（配合 D# 使用）")
+	key := fs.String("key", "", "晋升至公共库时的 delta_key（如 ALPHA-XXX）")
+	domain := fs.String("domain", "", "晋升至公共库时的领域标签（如 streaming-memory）")
+	beats := fs.String("beats", "", "晋升至公共库时明确打赢的公开强基线")
+	project := fs.String("project", "", "晋升至公共库时的来源项目名（省略则自动取笔记本目录名）")
+	ourDelta := fs.String("our-delta", "", "晋升至公共库时的机制描述（省略则复用 D# 标题）")
+	retire := fs.Bool("retire", false, "归档该小武器（如被更简洁方案替代或更严苛考场证伪）")
+	reopen := fs.Bool("reopen", false, "将已归档的小武器恢复为活跃待复用")
+	reason := fs.String("reason", "", "归档原因")
+	all := fs.Bool("all", false, "查看列表时包含已归档小武器")
+	quiet := fs.Bool("quiet", false, "修改后不自动附带打印全局总览")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"promote": true, "retire": true, "reopen": true, "all": true, "quiet": true, "h": true, "help": true},
+		map[string]bool{"from": true, "gain": true, "scope": true, "code": true, "title": true, "key": true, "domain": true, "beats": true, "project": true, "our-delta": true, "reason": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	pos := fs.Args()
+	path, nb, err := loadNotebook(filePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	// No positional args and no mutation flags => list local deltas.
+	if len(pos) == 0 && !visited["title"] && !visited["from"] && !visited["gain"] && !visited["scope"] && !visited["code"] && !*promote && !*retire && !*reopen {
+		RenderDeltaList(stdout, nb, *all)
+		return ExitOK
+	}
+
+	stateActions := 0
+	if *promote {
+		stateActions++
+	}
+	if *retire {
+		stateActions++
+	}
+	if *reopen {
+		stateActions++
+	}
+	if stateActions > 1 {
+		fmt.Fprintln(stderr, "错误: --promote、--retire 与 --reopen 不能同时使用")
+		return ExitError
+	}
+
+	// Branch 1: Targeting an existing Delta ID (e.g. `expnote delta D1 ...`).
+	if len(pos) > 0 && store.IsDeltaIDFormat(pos[0]) {
+		deltaID := pos[0]
+		extraText := strings.TrimSpace(strings.Join(pos[1:], " "))
+
+		if *promote {
+			d, pd, err := nb.PromoteDelta(store.PromoteDeltaOptions{
+				DeltaID:       deltaID,
+				DeltaKey:      *key,
+				Domain:        *domain,
+				SourceProject: *project,
+				BeatsBaseline: *beats,
+				OurDelta:      *ourDelta,
+				ProvenGain:    *gain,
+				ValidScope:    *scope,
+				CodeRef:       *codeRef,
+				NotebookPath:  path,
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(stdout, "◆ 已将 %s 晋升并回读核验写入公共库 proven_deltas: %s [%s]\n  胜过基线: %s\n",
+				d.ID, pd.DeltaKey, pd.Domain, pd.BeatsBaseline)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+			}
+			return ExitOK
+		}
+
+		if *retire {
+			note := strings.TrimSpace(*reason)
+			if note == "" {
+				note = extraText
+			}
+			d, err := nb.RetireDelta(deltaID, note)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(stdout, "已归档正向增量 %s: %s\n", d.ID, d.Title)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, nb)
+			}
+			return ExitOK
+		}
+
+		if *reopen {
+			d, err := nb.ReopenDelta(deltaID)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			if err := store.Save(path, nb); err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(stdout, "已恢复正向增量 %s 为活跃待复用: %s\n", d.ID, d.Title)
+			if !*quiet {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, nb)
+			}
+			return ExitOK
+		}
+
+		// Bare `expnote delta D1` with no edit flags => show detail view.
+		if !visited["title"] && !visited["from"] && !visited["gain"] && !visited["scope"] && !visited["code"] && extraText == "" {
+			d := nb.FindDelta(deltaID)
+			if d == nil {
+				fmt.Fprintf(stderr, "错误: 未找到本仓正向增量 %q\n", deltaID)
+				return ExitError
+			}
+			RenderDeltaDetail(stdout, nb, d)
+			return ExitOK
+		}
+
+		d, err := nb.UpdateDelta(store.UpdateDeltaOptions{
+			ID:         deltaID,
+			Title:      *titleFlag,
+			FromID:     *from,
+			Gain:       *gain,
+			Scope:      *scope,
+			CodeRef:    *codeRef,
+			SetTitle:   visited["title"],
+			SetFromID:  visited["from"],
+			SetGain:    visited["gain"],
+			SetScope:   visited["scope"],
+			SetCodeRef: visited["code"],
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		if err := store.Save(path, nb); err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已更新正向增量 %s: %s\n", d.ID, d.Title)
+		if !*quiet {
+			fmt.Fprintln(stdout)
+			RenderOverview(stdout, nb)
+		}
+		return ExitOK
+	}
+
+	// Branch 2: Creating a new local delta.
+	if *promote || *retire || *reopen || visited["key"] || visited["domain"] || visited["beats"] {
+		fmt.Fprintln(stderr, "用法: expnote delta <D#> --promote --key ALPHA-XXX --domain <领域> --beats \"打赢的公开强基线\" [--gain ... --scope ... --code ...] | --retire [\"原因\"] | --reopen")
+		return ExitError
+	}
+	title := strings.TrimSpace(strings.Join(pos, " "))
+	if title == "" {
+		title = strings.TrimSpace(*titleFlag)
+	}
+	if title == "" {
+		fmt.Fprintln(stderr, "用法: expnote delta \"小武器/机制名称\" [--from R1] [--gain \"实测收益\"] [--scope \"适用边界\"] [--code \"源码位置\"]")
+		return ExitError
+	}
+	d, err := nb.AddDelta(store.AddDeltaOptions{
+		Title:   title,
+		FromID:  *from,
+		Gain:    *gain,
+		Scope:   *scope,
+		CodeRef: *codeRef,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if err := store.Save(path, nb); err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "◈ 已沉淀本仓正向小武器 %s: %s\n", d.ID, d.Title)
+	if !*quiet {
+		fmt.Fprintln(stdout)
+		RenderOverview(stdout, nb)
+	}
+	return ExitOK
+}
+
 func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote show <R#|F#|S#>")
+		fmt.Fprintln(stderr, "用法: expnote show <R#|F#|S#|D#>")
 		return ExitError
 	}
 	_, nb, err := loadNotebook(filePath)
@@ -864,9 +1080,13 @@ func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
 		RenderSceneDetail(stdout, nb, sc)
 		return ExitOK
 	}
+	if d := nb.FindDelta(args[0]); d != nil {
+		RenderDeltaDetail(stdout, nb, d)
+		return ExitOK
+	}
 	it := nb.FindItem(args[0])
 	if it == nil {
-		fmt.Fprintf(stderr, "错误: 未找到路线、矛盾或场景 %q\n", args[0])
+		fmt.Fprintf(stderr, "错误: 未找到路线、矛盾、场景或增量 %q\n", args[0])
 		return ExitError
 	}
 	RenderItemDetail(stdout, nb, it)
@@ -910,7 +1130,7 @@ func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) in
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `expnote - 放在实验旁边的科研路线总览笔记本 CLI
 
-模型: Goal (+ Scenes S#) -> Route(R#) -> Flaw(F#) -> Lesson(排除死因)
+模型: Goal (+ Scenes S#) -> Route(R#) -> Flaw(F#) -> Lesson(死因) + Delta(D# 正向小武器)
 
 用法:
   expnote [--file path]                     查看一屏科研路线总览（等价于 status）
@@ -920,10 +1140,14 @@ func printHelp(w io.Writer) {
           [--obs "观察到的现象/现有痛点"] [--expect "期望系统涌现的行为"] [--all]
   expnote scene <S#> [--title/--obs/--expect] [--emerge --by R# --evidence "..."] [--retire "原因"] [--reopen]
                                             查看、补充、标记已涌现或归档具体场景
+  expnote delta ["小武器/机制名称"]         记录/查看从本仓探索中拆出的正向小武器 (D1, D2...，哪怕原路线已 abandon)
+          [--from R#] [--gain "实测收益"] [--scope "适用边界"] [--code "源码入口"] [--all]
+  expnote delta <D#> [--title/--from/--gain/--scope/--code] [--promote --key ALPHA-XXX --domain <领域> --beats "打赢的公开强基线"] [--retire "原因"] [--reopen]
+                                            查看、补充、归档，或将打赢公开 SOTA 的本仓小武器一键晋升至公共库 proven_deltas
   expnote mode [normal|wild]                查看或切换探索模式（wild=癫狂跨学科求新模式，强制 --novelty/--taboo，2 轮 S 档闪电验活）
   expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
   expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
-          [--scenes S1,S2] [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
+          [--scenes S1,S2] [--deltas D1,D2] [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
           [--breaks "打破的物理不变件"] [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
           [--tag potential|interesting --why "..."] [--candidate]
   expnote audit --invariants "..." --bottleneck "..." [--by codex]
@@ -940,7 +1164,7 @@ func printHelp(w io.Writer) {
   expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive>
           [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
                                             红灯/触顶/深挖/复活时的显式决策（freeze 封存赛马基线与 abandon 均须写 --lesson）
-  expnote show <R#|F#|S#>                   查看单条路线、矛盾或具体场景的完整记录与关联历史
+  expnote show <R#|F#|S#|D#>                查看单条路线、矛盾、具体场景或本仓正向小武器的完整记录与关联历史
   expnote alpha [delta_key]                 查看公共库 proven_deltas 团队超越公开基线的私有实证增量与源码入口
 
 退出码:

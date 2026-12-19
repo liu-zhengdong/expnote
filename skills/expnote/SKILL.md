@@ -1,25 +1,27 @@
 ---
 name: expnote
-description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔记本（`.expnote.json`）：按 `Goal (+ Scenes S#) -> Route -> Flaw -> Lesson` 梳理北极星、具体现实观察/目标场景锚点、技术路线、核心矛盾与排除死因，支持 `normal`（严审赛马）与 `wild`（纯跨学科癫狂求新，强制 `--novelty`/`--taboo` 防乐高与 2 轮 S 档闪电验活）双模式切换、补丁深度与卡死轻门禁、按 `S/M/L` 成本与阶段引导科研预算分配（Meta Method），以及跨路线火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、项目目录存在 `.expnote.json`、需要抬头看全局路线或合理分配实验预算、或用户提到 `expnote` /「实验总览器」/「科研笔记」/「癫狂探索模式」时使用。普通单次功能开发与常规代码修复不触发。
+description: 用 `expnote` CLI 维护放在实验旁边的科研路线总览笔记本（`.expnote.json`）：按 `Goal (+ Scenes S#) -> Route -> Flaw -> Lesson + Delta (D#)` 梳理北极星、具体现实观察/目标场景锚点、技术路线、核心矛盾、排除死因与本仓正向小武器（支持打赢公开强基线后一键晋升公共库 `proven_deltas`），支持 `normal`（严审赛马）与 `wild`（纯跨学科癫狂求新，强制 `--novelty`/`--taboo` 防乐高与 2 轮 S 档闪电验活）双模式切换、补丁深度与卡死轻门禁、按 `S/M/L` 成本与阶段引导科研预算分配（Meta Method），以及跨路线火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、项目目录存在 `.expnote.json`、需要抬头看全局路线或合理分配实验预算、或用户提到 `expnote` /「实验总览器」/「科研笔记」/「癫狂探索模式」时使用。普通单次功能开发与常规代码修复不触发。
 ---
 
 # expnote：科研路线总览与预算引导
 
 `expnote` 是放在实验旁边的轻量 Go CLI（`~/.local/bin/expnote`，数据保存在项目根目录 `.expnote.json`，向上自动查找）。它不介入训练脚本执行，通过一屏路线总览、轻门禁与预算提示对抗局部上下文的近因偏置。
 
-## 1. 核心心智模型：`Goal (+ Scenes S#) -> Route -> Flaw -> Lesson`
+## 1. 核心心智模型：`Goal (+ Scenes S#) -> Route -> Flaw -> Lesson + Delta (D#)`
 
 - **Goal**：北极星总目标与核心检验标准。
 - **Scene (`S1`, `S2`...)**：紧贴 Goal 的具体现实观察与目标涌现场景锚点（记录 `--obs` 现象/现有模型痛点与 `--expect` 期望涌现行为，也支持随手记一句原始观察）。防止只盯着抽象口号或代理总分跑偏；`route` / `log` 可选附 `--scenes S1` / `--emerges S1` 显影 `未触及 / 探索中 / 已涌现`，仅在 `[BUDGET HINT]` 温和提醒盲区场景，**不设硬阻塞门禁**。
-- **Route (`R1`, `R2`...)**：直接冲着 Goal 去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回 Goal `--e2e`、以及**架构天花板自检 `--ceiling`**；未填 `--e2e` 自动标为 `雏形·未接端到端`）。
+- **Route (`R1`, `R2`...)**：直接冲着 Goal 去的完整技术路线（注明绕开什么旧死结 `--solves`、如何端到端接回 Goal `--e2e`、以及**架构天花板自检 `--ceiling`**；可选附 `--scenes` / `--deltas`；未填 `--e2e` 自动标为 `雏形·未接端到端`）。
 - **Baseline (`⛨ R#`)**：在 `0->1` 期跑满单路线配额（默认 `4` 轮）但架构天花板有限的路线，通过 `decide R# freeze --lesson "..."` 封存为赛马对照基线（禁止继续微调雕花，专供后续结构不同的新路线同台赛马）。
 - **Flaw (`F1`, `F2`...)**：路线暴露的核心矛盾，或攻关该矛盾时引出的下层子矛盾（补丁链）。
-- **Lesson**：路线修不通被 `abandon` 排除时必填 `--lesson`，永久展示在 `[EXCLUDED ROUTES & LESSONS]`（默认折叠其历史子矛盾，`--all` 可展开），防止重复踩坑。
+- **Lesson（负资产）**：路线修不通被 `abandon` 排除时必填 `--lesson`，永久展示在 `[EXCLUDED ROUTES & LESSONS]`（默认折叠其历史子矛盾，`--all` 可展开），防止重复踩坑。
+- **Delta (`D1`, `D2`...，本仓正向小武器)**：探索中挖出的可复用正向机制——即使来源路线 `R1` 整体被 `abandon` 或 `freeze`，也能通过 `expnote delta "小武器名" --from R1 --gain "..." --scope "..." --code "..."` 拆出沉淀到 `[DELTAS]`，供后续路线 via `route --deltas D1` 复用（未复用时仅温和提醒，不设硬门禁）。当某条 `D#` 经同预算受控实验打赢公开强基线后，执行 `expnote delta D1 --promote --key ALPHA-XXX --domain <领域> --beats "打赢的公开强基线"` 一键校验并写入猫咖公共库 `proven_deltas`（写入后自动回读断言），完成「本地孵化 → 跨项目资产」闭环。
 
 ## 2. 每轮标准节奏
 
-1. **开工前先抬头看路**：运行 `expnote`，一眼扫清 `phase`、`[SCENES]`、`[YOU ARE HERE]`、`[EXCLUDED ROUTES & LESSONS]`、`[ROUTES]`、`[HIGHLIGHTS]`、`[ALERTS]`、`[BUDGET HINT]` 以及 `[TEAM ALPHA (proven_deltas)]`（随时可运行 `expnote alpha` 查看团队超越公开基线的私有实证增量与源码入口）。
+1. **开工前先抬头看路**：运行 `expnote`，一眼扫清 `phase`、`[SCENES]`、`[YOU ARE HERE]`、`[EXCLUDED ROUTES & LESSONS]`、`[DELTAS]`、`[ROUTES]`、`[HIGHLIGHTS]`、`[ALERTS]`、`[BUDGET HINT]` 以及 `[TEAM ALPHA (proven_deltas)]`（随时可运行 `expnote alpha` 查看团队超越公开基线的私有实证增量与源码入口）。
    - **对照具体场景防刷分跑偏**：若用户提出新的现实/人类观察或具体期望行为，立刻用 `expnote scene` 钉到 `[SCENES]`；立新路线或跑实验时可附 `--scenes S#`，实测涌现时附 `--emerges S#`（仅配合 `--effect support`）自动点亮 `✓ 已涌现`。
+   - **路线淘汰时顺手打捞正向小武器**：`abandon` 或 `freeze` 一条路线时，除写清 `--lesson` 死因外，若里面有值得后续路线借用的好组件，立刻 `expnote delta "..." --from R# --gain "..." --code "..."` 留下；成熟打赢公开强基线后用 `expnote delta D# --promote ...` 晋升公共库 `proven_deltas`。
    - **站在团队已有增量上起跑**：立新路线 `expnote route` 或攻关核心矛盾前，必须先对照公开最强 SOTA 与 `expnote alpha` 中已有实证模块，优先直接复用/移植已有最强结构并标明验证边界；新考场跑完后按实测反哺更新 `proven_deltas`（打赢则扩充 `valid_scope` / `verified_projects`，失效则诚实收缩为 `narrowed` 或 `retired`）。
 2. **按 Meta Method 选下一刀实验**：
    - **随阶段翻转配比（与同台赛马纪律）**：
@@ -73,14 +75,16 @@ expnote mode [normal|wild]                # 查看或切换模式（wild=癫狂�
 expnote init "研究总目标" [--mode normal|wild] [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--wild-route-runs 2] [--max-paradigm-routes 3]
 expnote scene ["场景标题或观察"] [--obs "观察到的现象/痛点"] [--expect "期望涌现行为"] [--all]
 expnote scene <S#> [--title/--obs/--expect] [--emerge --by R# --evidence "..."] [--retire "原因"] [--reopen]
-expnote route "路线构想" [--scenes S1,S2] [--novelty "新动力学"] [--taboo "踩碎教条"] [--hybrid "R1+R3"] [--breaks "打破的物理不变件"] [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
+expnote delta ["小武器/机制名"] [--from R#] [--gain "实测收益"] [--scope "适用边界"] [--code "源码入口"] [--all]
+expnote delta <D#> [--title/--from/--gain/--scope/--code] [--promote --key ALPHA-XXX --domain <领域> --beats "打赢的公开强基线"] [--retire "原因"] [--reopen]
+expnote route "路线构想" [--scenes S1,S2] [--deltas D1,D2] [--novelty "新动力学"] [--taboo "踩碎教条"] [--hybrid "R1+R3"] [--breaks "打破的物理不变件"] [--solves "绕开什么"] [--e2e "如何接回目标"] [--ceiling "架构天花板自检"] [--tag potential|interesting --why "..."] [--candidate]
 expnote audit --invariants "源码/权重物理共享不变件" --bottleneck "共同未破核心痛点" [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--no-focus]
 expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--sparks <目标ID>] [--resolve] [--quiet]
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
 expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
-expnote show <R#|F#|S#>                   # 查看单节点或具体场景的完整记录与关联历史
+expnote show <R#|F#|S#|D#>                # 查看单节点、具体场景或本仓正向小武器的完整记录与关联历史
 expnote alpha [delta_key]                 # 查看公共库 proven_deltas 团队超越公开 SOTA 的私有实证增量与源码入口
 ```
 

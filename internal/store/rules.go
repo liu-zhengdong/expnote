@@ -473,6 +473,7 @@ type AddRouteOptions struct {
 	Taboo     string // Wild mode: which mainstream dogma is intentionally broken
 	Hybrid    string // Optional: cross-species hybridization parents (e.g. "R1+R3")
 	Scenes    string // Optional: comma/space-separated Scene IDs (e.g. "S1,S2") this route targets
+	Deltas    string // Optional: comma/space-separated local Delta IDs (e.g. "D1,D2") reused by this route
 	Tag       string
 	TagWhy    string
 	Candidate bool // When true, register as candidate route without taking focus
@@ -499,6 +500,10 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	taboo := strings.TrimSpace(opts.Taboo)
 	hybrid := strings.TrimSpace(opts.Hybrid)
 	scenes, err := nb.ParseSceneIDs(opts.Scenes)
+	if err != nil {
+		return nil, err
+	}
+	usesDeltas, err := nb.ParseDeltaIDs(opts.Deltas)
 	if err != nil {
 		return nil, err
 	}
@@ -594,6 +599,7 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Taboo:          taboo,
 		Hybrid:         hybrid,
 		Scenes:         scenes,
+		UsesDeltas:     usesDeltas,
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
@@ -1118,6 +1124,26 @@ afterSparkHint:
 			} else {
 				hints = append(hints, fmt.Sprintf("场景盲区提醒：具体场景 %s 目前 0 在研路线触及；立新路线或跑探针时可对照现象构思机制（route/log 可附 --scenes）。", listing))
 			}
+		}
+	}
+
+	// 6. Gentle reminder when salvaged positive local weapons (Deltas) from closed routes
+	// are sitting unused by any live route (no hard gate).
+	if phase != PhaseExploit {
+		if unreused := nb.UnreusedActiveDeltas(); len(unreused) > 0 {
+			maxShow := 3
+			labels := make([]string, 0, maxShow)
+			for i, d := range unreused {
+				if i >= maxShow {
+					break
+				}
+				labels = append(labels, fmt.Sprintf("%s「%s」", d.ID, d.Title))
+			}
+			listing := strings.Join(labels, "、")
+			if len(unreused) > maxShow {
+				listing += fmt.Sprintf(" 等 %d 项", len(unreused))
+			}
+			hints = append(hints, fmt.Sprintf("正向武器待复用：本仓已沉淀 %s，当前尚无在研路线复用；立新路线时可借用该机制避免浪费（route 可附 --deltas）。", listing))
 		}
 	}
 

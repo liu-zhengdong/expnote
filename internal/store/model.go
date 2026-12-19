@@ -80,6 +80,13 @@ const (
 	SceneRetired = "retired" // Retired / archived from active focus
 )
 
+// Delta statuses (project-local reusable positive mechanisms / building blocks).
+const (
+	DeltaActive   = "active"   // Valid positive mechanism discovered in this project, ready for reuse
+	DeltaPromoted = "promoted" // Promoted to shared commons DB proven_deltas (beats public SOTA)
+	DeltaRetired  = "retired"  // Superseded or disproved under stricter tests
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -110,7 +117,9 @@ type Notebook struct {
 	NextRSeq      int             `json:"next_r_seq"`
 	NextFSeq      int             `json:"next_f_seq"`
 	NextSSeq      int             `json:"next_s_seq,omitempty"`
+	NextDSeq      int             `json:"next_d_seq,omitempty"`
 	Scenes        []*Scene        `json:"scenes,omitempty"`
+	Deltas        []*Delta        `json:"deltas,omitempty"`
 	Items         []*Item         `json:"items"`
 	Decisions     []*Decision     `json:"decisions,omitempty"`
 	PremiseAudits []*PremiseAudit `json:"premise_audits,omitempty"`
@@ -130,6 +139,24 @@ type Scene struct {
 	Evidence   string    `json:"evidence,omitempty"`    // Verification evidence summary or retire reason
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Delta records a project-local reusable positive mechanism or building block
+// extracted from a route/experiment (even if the source route itself was abandoned
+// or frozen). Mature deltas that beat a public strong baseline can be promoted to
+// the shared commons DB `proven_deltas`.
+type Delta struct {
+	ID          string    `json:"id"`                     // D1, D2...
+	Title       string    `json:"title"`                  // Short mechanism / weapon name
+	FromID      string    `json:"from_id,omitempty"`      // Source route/flaw ID (e.g. R1, F3)
+	Gain        string    `json:"gain,omitempty"`         // Observed empirical benefit / why it is strong
+	Scope       string    `json:"scope,omitempty"`        // Honest applicability scope / caveats
+	CodeRef     string    `json:"code_ref,omitempty"`     // Source code / file / commit entry point
+	Status      string    `json:"status"`                 // "active" | "promoted" | "retired"
+	PromotedKey string    `json:"promoted_key,omitempty"` // delta_key in shared commons DB proven_deltas
+	RetireNote  string    `json:"retire_note,omitempty"`  // Reason for retiring
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // PremiseAudit records the physical code/weight invariants shared across consecutive
@@ -156,7 +183,8 @@ type Item struct {
 	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented beyond existing blocks
 	Taboo          string    `json:"taboo,omitempty"`      // For wild Route: mainstream dogma intentionally broken
 	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
-	Scenes         []string  `json:"scenes,omitempty"`     // Optional: concrete Scene IDs (S1, S2...) this route targets
+	Scenes         []string  `json:"scenes,omitempty"`      // Optional: concrete Scene IDs (S1, S2...) this route targets
+	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: local Delta IDs (D1, D2...) reused by this route
 	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline/specimen verdict
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`

@@ -471,3 +471,109 @@ func TestCLISceneAnchorAndLightTrackingWorkflow(t *testing.T) {
 		t.Fatalf("expected retired S2 in `scene --all`, got (%d): %s\n%s", code, errOut, out)
 	}
 }
+
+func TestCLIDeltaSalvageReuseAndPromoteWorkflow(t *testing.T) {
+	sqliteBin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, ".expnote.json")
+	dbPath := filepath.Join(dir, "workspace.db")
+
+	schema := `CREATE TABLE proven_deltas (
+  delta_key TEXT PRIMARY KEY NOT NULL,
+  domain TEXT NOT NULL,
+  source_project TEXT NOT NULL,
+  beats_baseline TEXT NOT NULL,
+  our_delta TEXT NOT NULL,
+  proven_gain TEXT NOT NULL,
+  valid_scope TEXT NOT NULL,
+  code_ref TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','narrowed','retired')),
+  verified_projects TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(verified_projects)),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);`
+	cmd := exec.Command(sqliteBin, dbPath)
+	cmd.Stdin = strings.NewReader(schema)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("init sqlite db failed: %v (%s)", err, string(out))
+	}
+	t.Setenv("EXPNOTE_COMMONS_DB", dbPath)
+
+	if code, _, errOut := runCLI(t, file, "init", "持续学习动态记忆架构"); code != ExitOK {
+		t.Fatalf("init failed (%d): %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, file, "route", "旧路线：外挂检索+衰减门", "--e2e", "事实重查率"); code != ExitOK {
+		t.Fatalf("route R1 failed (%d): %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, file, "decide", "R1", "abandon", "--lesson", "外挂检索整体太重"); code != ExitOK {
+		t.Fatalf("abandon R1 failed (%d): %s", code, errOut)
+	}
+
+	// 1. Salvage positive weapon D1 from abandoned R1.
+	code, out, errOut := runCLI(t, file, "delta", "时间熵不确定性衰减门",
+		"--from", "R1",
+		"--gain", "动态事实漂移重查召回 +34%，过时幻觉 -72%",
+		"--scope", "单流事实更新已测，多跳待验",
+		"--code", "src/mem/decay.py:18",
+	)
+	if code != ExitOK {
+		t.Fatalf("delta add D1 failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"[DELTAS (本仓正向小武器)]", "◈ D1 时间熵不确定性衰减门  [来自 R1 | 待复用]", "正向武器待复用"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in delta output:\n%s", want, out)
+		}
+	}
+
+	// Editing nonexistent D99 errors cleanly.
+	if code, _, errOut := runCLI(t, file, "delta", "D99", "--gain", "x"); code != ExitError || !strings.Contains(errOut, "未找到") {
+		t.Fatalf("expected ExitError for D99, got %d (%s)", code, errOut)
+	}
+
+	// 2. New route R2 reuses D1 via `--deltas D1`.
+	code, out, errOut = runCLI(t, file, "route", "端到端神经记忆场", "--solves", "摆脱 R1 外挂检索", "--deltas", "D1", "--e2e", "端到端重查与无损更新")
+	if code != ExitOK {
+		t.Fatalf("route R2 with --deltas failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"◈ D1 时间熵不确定性衰减门  [来自 R1 | 被 R2 复用]", "复用武器: D1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in R2 output:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "正向武器待复用") {
+		t.Fatalf("expected unreused delta hint cleared once R2 reuses D1:\n%s", out)
+	}
+
+	// 3. `expnote show D1` prints full details and reuse list.
+	code, out, errOut = runCLI(t, file, "show", "D1")
+	if code != ExitOK {
+		t.Fatalf("show D1 failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"D1 [本仓正向小武器]", "来源节点: R1", "[REUSE]", "在研复用路线: R2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in show D1 output:\n%s", want, out)
+		}
+	}
+
+	// 4. Promote D1 to commons DB proven_deltas -> shows up in `[TEAM ALPHA]` and `expnote alpha`.
+	code, out, errOut = runCLI(t, file, "delta", "D1", "--promote",
+		"--key", "ALPHA-ENTROPY-DECAY",
+		"--domain", "streaming-memory",
+		"--beats", "静态置信度 RAG 基线",
+	)
+	if code != ExitOK {
+		t.Fatalf("promote D1 failed (%d): %s", code, errOut)
+	}
+	for _, want := range []string{"◆ 已将 D1 晋升并回读核验写入公共库 proven_deltas: ALPHA-ENTROPY-DECAY", "◆ D1 时间熵不确定性衰减门  [来自 R1 | 已晋升: ALPHA-ENTROPY-DECAY]", "[TEAM ALPHA (proven_deltas)]", "ALPHA-ENTROPY-DECAY"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in promote output:\n%s", want, out)
+		}
+	}
+
+	code, out, errOut = runCLI(t, file, "alpha", "ALPHA-ENTROPY-DECAY")
+	if code != ExitOK || !strings.Contains(out, "静态置信度 RAG 基线") || !strings.Contains(out, "src/mem/decay.py:18") {
+		t.Fatalf("expected promoted delta in `expnote alpha`, got (%d): %s\n%s", code, errOut, out)
+	}
+}

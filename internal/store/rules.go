@@ -6,17 +6,6 @@ import (
 	"time"
 )
 
-type InitOptions struct {
-	Goal              string
-	Mode              string
-	MaxDepth          int
-	MaxStall          int
-	MaxRouteRuns      int
-	WildRouteRuns     int
-	MaxParadigmRoutes int
-	StalePotential    int
-}
-
 func NormalizeMode(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "normal", "standard", "std":
@@ -28,93 +17,43 @@ func NormalizeMode(raw string) (string, error) {
 	}
 }
 
-func NewNotebook(opts InitOptions) (*Notebook, error) {
-	goal := strings.TrimSpace(opts.Goal)
-	if goal == "" {
-		return nil, fmt.Errorf("研究总目标不能为空")
-	}
-	mode, err := NormalizeMode(opts.Mode)
-	if err != nil {
-		return nil, err
-	}
-	maxDepth := opts.MaxDepth
-	if maxDepth <= 0 {
-		maxDepth = DefaultMaxDepth
-	}
-	maxStall := opts.MaxStall
-	if maxStall <= 0 {
-		maxStall = DefaultMaxStall
-	}
-	maxRouteRuns := opts.MaxRouteRuns
-	if maxRouteRuns <= 0 {
-		maxRouteRuns = DefaultMaxRouteRuns
-	}
-	wildRouteRuns := opts.WildRouteRuns
-	if wildRouteRuns <= 0 {
-		wildRouteRuns = DefaultWildRouteRuns
-	}
-	maxParadigmRoutes := opts.MaxParadigmRoutes
-	if maxParadigmRoutes <= 0 {
-		maxParadigmRoutes = DefaultMaxParadigmRoutes
-	}
-	stalePotential := opts.StalePotential
-	if stalePotential <= 0 {
-		stalePotential = DefaultStalePotential
-	}
-	now := time.Now().UTC()
-	return &Notebook{
-		Version: CurrentVersion,
-		Goal:    goal,
-		Mode:    mode,
-		Config: Config{
-			MaxDepth:          maxDepth,
-			MaxStall:          maxStall,
-			MaxRouteRuns:      maxRouteRuns,
-			WildRouteRuns:     wildRouteRuns,
-			MaxParadigmRoutes: maxParadigmRoutes,
-			StalePotential:    stalePotential,
-		},
-		Items:     []*Item{},
-		CreatedAt: now,
-		UpdatedAt: now,
-	}, nil
-}
-
 // EffectiveMode returns the normalized active exploration mode ("normal" or "wild").
-func (nb *Notebook) EffectiveMode() string {
-	if strings.ToLower(strings.TrimSpace(nb.Mode)) == ModeWild {
+func (v *GoalView) EffectiveMode() string {
+	if strings.ToLower(strings.TrimSpace(v.Goal.Mode)) == ModeWild {
 		return ModeWild
 	}
 	return ModeNormal
 }
 
-// IsWild reports whether the notebook is currently in wild cross-disciplinary ideation mode.
-func (nb *Notebook) IsWild() bool {
-	return nb.EffectiveMode() == ModeWild
+// IsWild reports whether the goal is currently in wild cross-disciplinary ideation mode.
+func (v *GoalView) IsWild() bool {
+	return v.EffectiveMode() == ModeWild
 }
 
 // EffectiveMaxRouteRuns returns the active per-route run cap (2 in wild mode, MaxRouteRuns in normal mode).
-func (nb *Notebook) EffectiveMaxRouteRuns() int {
-	if nb.IsWild() {
-		if nb.Config.WildRouteRuns > 0 {
-			return nb.Config.WildRouteRuns
+func (v *GoalView) EffectiveMaxRouteRuns() int {
+	if v.IsWild() {
+		if v.Goal.Config.WildRouteRuns > 0 {
+			return v.Goal.Config.WildRouteRuns
 		}
 		return DefaultWildRouteRuns
 	}
-	return nb.Config.MaxRouteRuns
+	return v.Goal.Config.MaxRouteRuns
 }
 
-// SetMode switches the notebook between "normal" and "wild" exploration modes.
-func (nb *Notebook) SetMode(raw string) (string, error) {
+// SetMode switches the goal between "normal" and "wild" exploration modes.
+func (v *GoalView) SetMode(raw string) (string, error) {
 	mode, err := NormalizeMode(raw)
 	if err != nil {
 		return "", err
 	}
-	nb.Mode = mode
-	if mode == ModeWild && nb.Config.WildRouteRuns <= 0 {
-		nb.Config.WildRouteRuns = DefaultWildRouteRuns
+	v.Goal.Mode = mode
+	if mode == ModeWild && v.Goal.Config.WildRouteRuns <= 0 {
+		v.Goal.Config.WildRouteRuns = DefaultWildRouteRuns
 	}
-	nb.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return mode, nil
 }
 
@@ -134,41 +73,47 @@ var wildProvocations = []string{
 }
 
 // WildProvocation returns a rotating cross-disciplinary provocation for wild mode.
-func (nb *Notebook) WildProvocation() string {
-	idx := (len(nb.Routes()) + nb.TotalRuns) % len(wildProvocations)
+func (v *GoalView) WildProvocation() string {
+	idx := (len(v.Routes()) + v.Goal.TotalRuns) % len(wildProvocations)
 	return wildProvocations[idx]
 }
 
-// FindItem looks up a route or flaw by ID (case-insensitive).
-func (nb *Notebook) FindItem(id string) *Item {
-	needle := strings.ToUpper(strings.TrimSpace(id))
-	if needle == "" {
-		return nil
-	}
-	for _, it := range nb.Items {
-		if strings.ToUpper(it.ID) == needle {
-			return it
-		}
-	}
-	return nil
-}
-
-// Routes returns all top-level routes in creation order.
-func (nb *Notebook) Routes() []*Item {
+// Items returns all items belonging to this goal in creation order.
+func (v *GoalView) Items() []*Item {
 	var out []*Item
-	for _, it := range nb.Items {
-		if it.Kind == KindRoute {
+	for _, it := range v.Store.Items {
+		if it.GoalID == v.Goal.ID {
 			out = append(out, it)
 		}
 	}
 	return out
 }
 
-// ChildrenOf returns direct child flaws of parentID in creation order.
-func (nb *Notebook) ChildrenOf(parentID string) []*Item {
+// FindItem looks up a route or flaw belonging to this goal by ID (case-insensitive).
+func (v *GoalView) FindItem(id string) *Item {
+	it := v.Store.FindItem(id)
+	if it != nil && it.GoalID == v.Goal.ID {
+		return it
+	}
+	return nil
+}
+
+// Routes returns all top-level routes of this goal in creation order.
+func (v *GoalView) Routes() []*Item {
 	var out []*Item
-	for _, it := range nb.Items {
-		if it.ParentID == parentID && it.Kind == KindFlaw {
+	for _, it := range v.Store.Items {
+		if it.GoalID == v.Goal.ID && it.Kind == KindRoute {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// ChildrenOf returns direct child flaws of parentID within this goal in creation order.
+func (v *GoalView) ChildrenOf(parentID string) []*Item {
+	var out []*Item
+	for _, it := range v.Store.Items {
+		if it.GoalID == v.Goal.ID && it.ParentID == parentID && it.Kind == KindFlaw {
 			out = append(out, it)
 		}
 	}
@@ -176,17 +121,17 @@ func (nb *Notebook) ChildrenOf(parentID string) []*Item {
 }
 
 // PathToRoot returns the chain from root Route down to itemID.
-func (nb *Notebook) PathToRoot(itemID string) []*Item {
+func (v *GoalView) PathToRoot(itemID string) []*Item {
 	var rev []*Item
 	visited := make(map[string]bool)
-	cur := nb.FindItem(itemID)
+	cur := v.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
 		rev = append(rev, cur)
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindItem(cur.ParentID)
+		cur = v.FindItem(cur.ParentID)
 	}
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
@@ -195,8 +140,8 @@ func (nb *Notebook) PathToRoot(itemID string) []*Item {
 }
 
 // RootRouteOf returns the enclosing Route for any item (or itself if it is a Route).
-func (nb *Notebook) RootRouteOf(itemID string) *Item {
-	chain := nb.PathToRoot(itemID)
+func (v *GoalView) RootRouteOf(itemID string) *Item {
+	chain := v.PathToRoot(itemID)
 	if len(chain) == 0 {
 		return nil
 	}
@@ -204,11 +149,10 @@ func (nb *Notebook) RootRouteOf(itemID string) *Item {
 }
 
 // UnresolvedFlawDepth counts unresolved flaws along the path from itemID up to its Route.
-// A Route itself has depth 0. Resolved or abandoned flaws do not count toward unresolved depth.
-func (nb *Notebook) UnresolvedFlawDepth(itemID string) int {
+func (v *GoalView) UnresolvedFlawDepth(itemID string) int {
 	depth := 0
 	visited := make(map[string]bool)
-	cur := nb.FindItem(itemID)
+	cur := v.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
 		if cur.Kind == KindFlaw && cur.Status != StatusResolved && cur.Status != StatusAbandoned {
@@ -217,49 +161,49 @@ func (nb *Notebook) UnresolvedFlawDepth(itemID string) int {
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindItem(cur.ParentID)
+		cur = v.FindItem(cur.ParentID)
 	}
 	return depth
 }
 
 // SubtreeRunCount returns the total number of runs on itemID and all its descendants.
-func (nb *Notebook) SubtreeRunCount(itemID string) int {
-	it := nb.FindItem(itemID)
+func (v *GoalView) SubtreeRunCount(itemID string) int {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return 0
 	}
 	total := len(it.Runs)
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		total += nb.SubtreeRunCount(ch.ID)
+	for _, ch := range v.ChildrenOf(it.ID) {
+		total += v.SubtreeRunCount(ch.ID)
 	}
 	return total
 }
 
 // SubtreeDescendantCount returns the total number of descendant flaws under itemID.
-func (nb *Notebook) SubtreeDescendantCount(itemID string) int {
-	it := nb.FindItem(itemID)
+func (v *GoalView) SubtreeDescendantCount(itemID string) int {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return 0
 	}
 	total := 0
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		total += 1 + nb.SubtreeDescendantCount(ch.ID)
+	for _, ch := range v.ChildrenOf(it.ID) {
+		total += 1 + v.SubtreeDescendantCount(ch.ID)
 	}
 	return total
 }
 
 // SubtreeMaxUnresolvedDepth returns the maximum unresolved flaw depth among live descendants.
-func (nb *Notebook) SubtreeMaxUnresolvedDepth(itemID string) int {
-	it := nb.FindItem(itemID)
+func (v *GoalView) SubtreeMaxUnresolvedDepth(itemID string) int {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return 0
 	}
 	best := 0
 	if it.Status == StatusActive || it.Status == StatusPaused || it.Status == StatusCandidate {
-		best = nb.UnresolvedFlawDepth(it.ID)
+		best = v.UnresolvedFlawDepth(it.ID)
 	}
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		if d := nb.SubtreeMaxUnresolvedDepth(ch.ID); d > best {
+	for _, ch := range v.ChildrenOf(it.ID) {
+		if d := v.SubtreeMaxUnresolvedDepth(ch.ID); d > best {
 			best = d
 		}
 	}
@@ -267,10 +211,10 @@ func (nb *Notebook) SubtreeMaxUnresolvedDepth(itemID string) int {
 }
 
 // IsAncestor reports whether candidateAncestorID is a strict ancestor of itemID.
-func (nb *Notebook) IsAncestor(candidateAncestorID, itemID string) bool {
-	target := nb.FindItem(candidateAncestorID)
-	cur := nb.FindItem(itemID)
-	if target == nil || cur == nil {
+func (v *GoalView) IsAncestor(candidateAncestorID, itemID string) bool {
+	target := v.Store.FindItem(candidateAncestorID)
+	cur := v.Store.FindItem(itemID)
+	if target == nil || cur == nil || target.GoalID != cur.GoalID {
 		return false
 	}
 	visited := make(map[string]bool)
@@ -279,15 +223,15 @@ func (nb *Notebook) IsAncestor(candidateAncestorID, itemID string) bool {
 		if cur.ParentID == target.ID {
 			return true
 		}
-		cur = nb.FindItem(cur.ParentID)
+		cur = v.Store.FindItem(cur.ParentID)
 	}
 	return false
 }
 
 // IsEffectivelyAbandoned reports whether itemID itself or any of its ancestors is abandoned.
-func (nb *Notebook) IsEffectivelyAbandoned(itemID string) bool {
+func (v *GoalView) IsEffectivelyAbandoned(itemID string) bool {
 	visited := make(map[string]bool)
-	cur := nb.FindItem(itemID)
+	cur := v.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
 		if cur.Status == StatusAbandoned {
@@ -296,15 +240,15 @@ func (nb *Notebook) IsEffectivelyAbandoned(itemID string) bool {
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindItem(cur.ParentID)
+		cur = v.FindItem(cur.ParentID)
 	}
 	return false
 }
 
 // IsEffectivelyClosed reports whether itemID or any ancestor is abandoned or frozen as a baseline.
-func (nb *Notebook) IsEffectivelyClosed(itemID string) bool {
+func (v *GoalView) IsEffectivelyClosed(itemID string) bool {
 	visited := make(map[string]bool)
-	cur := nb.FindItem(itemID)
+	cur := v.FindItem(itemID)
 	for cur != nil && !visited[cur.ID] {
 		visited[cur.ID] = true
 		if cur.Status == StatusAbandoned || cur.Status == StatusBaseline {
@@ -313,33 +257,33 @@ func (nb *Notebook) IsEffectivelyClosed(itemID string) bool {
 		if cur.ParentID == "" {
 			break
 		}
-		cur = nb.FindItem(cur.ParentID)
+		cur = v.FindItem(cur.ParentID)
 	}
 	return false
 }
 
 // RouteCapExceeded checks whether itemID's enclosing route has hit the active run cap
 // without achieving a genuine 1->10 breakthrough (and is not in revive probation).
-func (nb *Notebook) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
-	capRuns := nb.EffectiveMaxRouteRuns()
+func (v *GoalView) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
+	capRuns := v.EffectiveMaxRouteRuns()
 	if capRuns <= 0 {
 		return nil, 0, 0, false
 	}
-	root := nb.RootRouteOf(itemID)
+	root := v.RootRouteOf(itemID)
 	if root == nil || root.Status == StatusAbandoned || root.Status == StatusBaseline || root.Status == StatusResolved || root.Probation {
 		return nil, 0, 0, false
 	}
-	if nb.IsBreakthroughRoute(root.ID) {
-		return root, nb.SubtreeRunCount(root.ID), capRuns, false
+	if v.IsBreakthroughRoute(root.ID) {
+		return root, v.SubtreeRunCount(root.ID), capRuns, false
 	}
-	used := nb.SubtreeRunCount(root.ID)
+	used := v.SubtreeRunCount(root.ID)
 	return root, used, capRuns, used >= capRuns
 }
 
 // ClosedRoutesSinceLastBreak returns routes that ended as baseline/abandoned
 // starting from the most recent paradigm-shift route (one carrying Breaks != "").
-func (nb *Notebook) ClosedRoutesSinceLastBreak() []*Item {
-	routes := nb.Routes()
+func (v *GoalView) ClosedRoutesSinceLastBreak() []*Item {
+	routes := v.Routes()
 	startIdx := 0
 	for i, r := range routes {
 		if strings.TrimSpace(r.Breaks) != "" {
@@ -356,26 +300,25 @@ func (nb *Notebook) ClosedRoutesSinceLastBreak() []*Item {
 	return closed
 }
 
-// ParadigmShiftNeeded reports whether the notebook has accumulated >= MaxParadigmRoutes
+// ParadigmShiftNeeded reports whether this goal has accumulated >= MaxParadigmRoutes
 // consecutive closed (baseline/abandoned) routes without a genuine 1->10 breakthrough.
-// Disabled in wild mode where every route already enforces --novelty + --taboo rapid turnover.
-func (nb *Notebook) ParadigmShiftNeeded() ([]*Item, bool) {
-	if nb.IsWild() || nb.Config.MaxParadigmRoutes <= 0 || len(nb.BreakthroughRoutes()) > 0 {
+func (v *GoalView) ParadigmShiftNeeded() ([]*Item, bool) {
+	if v.IsWild() || v.Goal.Config.MaxParadigmRoutes <= 0 || len(v.BreakthroughRoutes()) > 0 {
 		return nil, false
 	}
-	closed := nb.ClosedRoutesSinceLastBreak()
-	if len(closed) < nb.Config.MaxParadigmRoutes {
+	closed := v.ClosedRoutesSinceLastBreak()
+	if len(closed) < v.Goal.Config.MaxParadigmRoutes {
 		return closed, false
 	}
 	return closed, true
 }
 
 // LatestCoveringAudit returns the most recent PremiseAudit that covers all given closed route IDs.
-func (nb *Notebook) LatestCoveringAudit(closed []*Item) *PremiseAudit {
-	if len(nb.PremiseAudits) == 0 || len(closed) == 0 {
+func (v *GoalView) LatestCoveringAudit(closed []*Item) *PremiseAudit {
+	if len(v.Goal.PremiseAudits) == 0 || len(closed) == 0 {
 		return nil
 	}
-	last := nb.PremiseAudits[len(nb.PremiseAudits)-1]
+	last := v.Goal.PremiseAudits[len(v.Goal.PremiseAudits)-1]
 	covered := make(map[string]bool, len(last.Routes))
 	for _, id := range last.Routes {
 		covered[strings.ToUpper(strings.TrimSpace(id))] = true
@@ -395,7 +338,7 @@ type PremiseAuditOptions struct {
 }
 
 // AddPremiseAudit records a physical shared-invariant audit across currently closed routes.
-func (nb *Notebook) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, error) {
+func (v *GoalView) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, error) {
 	inv := strings.TrimSpace(opts.SharedInvariants)
 	if inv == "" {
 		return nil, fmt.Errorf("必须通过 --invariants 写明从源码/权重中提取的物理共享不变件（例如都冻结了同一骨干或复用同一外挂接口）")
@@ -404,7 +347,7 @@ func (nb *Notebook) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, er
 	if bn == "" {
 		return nil, fmt.Errorf("必须通过 --bottleneck 写明前几条路线共同未打穿的核心硬指标或痛点")
 	}
-	closed := nb.ClosedRoutesSinceLastBreak()
+	closed := v.ClosedRoutesSinceLastBreak()
 	if len(closed) == 0 {
 		return nil, fmt.Errorf("当前尚无已封存或已排除路线可供抽取共享不变件")
 	}
@@ -412,23 +355,26 @@ func (nb *Notebook) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, er
 	for _, r := range closed {
 		ids = append(ids, r.ID)
 	}
+	now := time.Now().UTC()
 	audit := &PremiseAudit{
-		Seq:              len(nb.PremiseAudits) + 1,
+		Seq:              len(v.Goal.PremiseAudits) + 1,
 		Routes:           ids,
 		SharedInvariants: inv,
 		CommonBottleneck: bn,
 		Auditor:          strings.TrimSpace(opts.Auditor),
-		CreatedAt:        time.Now().UTC(),
+		CreatedAt:        now,
 	}
-	nb.PremiseAudits = append(nb.PremiseAudits, audit)
+	v.Goal.PremiseAudits = append(v.Goal.PremiseAudits, audit)
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return audit, nil
 }
 
-// BlockedItems returns all live items currently requiring an explicit decision.
-func (nb *Notebook) BlockedItems() []*Item {
+// BlockedItems returns all live items in this goal currently requiring an explicit decision.
+func (v *GoalView) BlockedItems() []*Item {
 	var out []*Item
-	for _, it := range nb.Items {
-		if it.ReviewRequired && !nb.IsEffectivelyClosed(it.ID) {
+	for _, it := range v.Items() {
+		if it.ReviewRequired && !v.IsEffectivelyClosed(it.ID) {
 			out = append(out, it)
 		}
 	}
@@ -465,21 +411,21 @@ func NormalizeEffect(raw string) (string, error) {
 
 type AddRouteOptions struct {
 	Title     string
-	Solves    string // What flaw/dead-end of prior routes this route aims to avoid
-	EndToEnd  string // How this route connects back to the Goal (optional; empty marks it as prototype)
-	Ceiling   string // Architectural ceiling check: what it achieves even if polished to 100%
-	Breaks    string // Which physical shared invariant from PremiseAudit this paradigm-shift route breaks
-	Novelty   string // Wild mode: genuinely new dynamics/mechanism invented beyond existing Lego blocks
-	Taboo     string // Wild mode: which mainstream dogma is intentionally broken
-	Hybrid    string // Optional: cross-species hybridization parents (e.g. "R1+R3")
-	Scenes    string // Optional: comma/space-separated Scene IDs (e.g. "S1,S2") this route targets
-	Deltas    string // Optional: comma/space-separated local Delta IDs (e.g. "D1,D2") reused by this route
+	Solves    string
+	EndToEnd  string
+	Ceiling   string
+	Breaks    string
+	Novelty   string
+	Taboo     string
+	Hybrid    string
+	Scenes    string
+	Deltas    string
 	Tag       string
 	TagWhy    string
-	Candidate bool // When true, register as candidate route without taking focus
+	Candidate bool
 }
 
-func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
+func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
 		return nil, fmt.Errorf("技术路线名称不能为空")
@@ -499,21 +445,21 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 	novelty := strings.TrimSpace(opts.Novelty)
 	taboo := strings.TrimSpace(opts.Taboo)
 	hybrid := strings.TrimSpace(opts.Hybrid)
-	scenes, err := nb.ParseSceneIDs(opts.Scenes)
+
+	scenes, err := v.Store.ParseSceneIDs(opts.Scenes)
 	if err != nil {
 		return nil, err
 	}
-	usesDeltas, err := nb.ParseDeltaIDs(opts.Deltas)
+	usesDeltas, err := v.Store.ParseDeltaIDs(opts.Deltas)
 	if err != nil {
 		return nil, err
 	}
 
-	// Wild Mode Anti-Lego Gate: require both --novelty and --taboo on active wild routes.
-	if nb.IsWild() && !opts.Candidate {
+	if v.IsWild() && !opts.Candidate {
 		if novelty == "" {
 			return nil, &GateError{
 				Code:    "WILD_NOVELTY_REQUIRED",
-				ItemID:  nb.FocusID,
+				ItemID:  v.Goal.FocusID,
 				Message: "癫狂探索门禁拦截（WILD）：禁止安全乐高拼装，立新物种必须通过 --novelty 写明剥掉 Attention/DeltaNet/AdamW 老名词后真正新造了什么动力学/计算机制",
 				Hint:    "示例：expnote route \"复数相位共振记忆场\" --novelty \"以阻尼耦合复数振子的相位差编码长期记忆，跨领域自然落入不同频段\" --taboo \"禁用静态实数权重与外层AdamW\" [--hybrid \"R1+R3\"]",
 			}
@@ -521,22 +467,20 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		if taboo == "" {
 			return nil, &GateError{
 				Code:    "WILD_TABOO_REQUIRED",
-				ItemID:  nb.FocusID,
+				ItemID:  v.Goal.FocusID,
 				Message: "癫狂探索门禁拦截（WILD）：立新物种必须通过 --taboo 明确声明本次故意踩碎了哪条主流教条（如禁全局反传、禁外层优化器、禁softmax、禁固定宽度张量等）",
 				Hint:    "示例：expnote route \"...\" --novelty \"...\" --taboo \"彻底禁用外层AdamW优化器，由网络自指动力学直接改写权重\"",
 			}
 		}
 	}
 
-	// Tier-3 Guardrail: Paradigm-Shift Gate when >= MaxParadigmRoutes consecutive routes
-	// closed without achieving a genuine 1->10 breakthrough.
 	if !opts.Candidate {
-		if closed, needed := nb.ParadigmShiftNeeded(); needed {
+		if closed, needed := v.ParadigmShiftNeeded(); needed {
 			ids := make([]string, 0, len(closed))
 			for _, r := range closed {
 				ids = append(ids, r.ID)
 			}
-			audit := nb.LatestCoveringAudit(closed)
+			audit := v.LatestCoveringAudit(closed)
 			if audit == nil {
 				return nil, &GateError{
 					Code:    "PREMISE_AUDIT_REQUIRED",
@@ -556,19 +500,16 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		}
 	}
 
-	// Guardrail against escaping a blocked/max-depth/capped route by simply renaming a new route:
-	// when a branch is blocked, at max depth, or hit its route run cap, opening a new active route
-	// requires stating via --solves what structural flaw/ceiling it bypasses.
-	blocked := nb.BlockedItems()
+	blocked := v.BlockedItems()
 	focusStrained := false
-	if focus := nb.FindItem(nb.FocusID); focus != nil && focus.Status == StatusActive {
-		_, _, _, capped := nb.RouteCapExceeded(focus.ID)
-		if nb.UnresolvedFlawDepth(focus.ID) >= nb.Config.MaxDepth || capped {
+	if focus := v.FindItem(v.Goal.FocusID); focus != nil && focus.Status == StatusActive {
+		_, _, _, capped := v.RouteCapExceeded(focus.ID)
+		if v.UnresolvedFlawDepth(focus.ID) >= v.Goal.Config.MaxDepth || capped {
 			focusStrained = true
 		}
 	}
 	if !opts.Candidate && (len(blocked) > 0 || focusStrained) && solves == "" {
-		trigger := nb.FocusID
+		trigger := v.Goal.FocusID
 		if len(blocked) > 0 {
 			trigger = blocked[0].ID
 		}
@@ -580,17 +521,18 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		}
 	}
 
-	nb.NextRSeq++
+	v.Store.NextRSeq++
 	status := StatusActive
 	if opts.Candidate {
 		status = StatusCandidate
 	}
 	now := time.Now().UTC()
 	it := &Item{
-		ID:             fmt.Sprintf("R%d", nb.NextRSeq),
+		ID:             fmt.Sprintf("R%d", v.Store.NextRSeq),
+		GoalID:         v.Goal.ID,
 		Kind:           KindRoute,
 		Title:          title,
-		OriginID:       nb.FocusID,
+		OriginID:       v.Goal.FocusID,
 		Solves:         solves,
 		EndToEnd:       e2e,
 		Ceiling:        ceiling,
@@ -603,14 +545,25 @@ func (nb *Notebook) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Status:         status,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
-		LastTouchedRun: nb.TotalRuns,
+		LastTouchedRun: v.Goal.TotalRuns,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	nb.Items = append(nb.Items, it)
-	if !opts.Candidate || nb.FocusID == "" {
-		nb.FocusID = it.ID
+	v.Store.Items = append(v.Store.Items, it)
+
+	// Automatically attach referenced global scenes to this goal if not yet linked.
+	for _, sid := range scenes {
+		if sc := v.Store.FindScene(sid); sc != nil && !containsID(sc.GoalIDs, v.Goal.ID) {
+			sc.GoalIDs = append(sc.GoalIDs, v.Goal.ID)
+			sc.UpdatedAt = now
+		}
 	}
+
+	if !opts.Candidate || v.Goal.FocusID == "" {
+		v.Goal.FocusID = it.ID
+	}
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return it, nil
 }
 
@@ -622,7 +575,7 @@ type AddFlawOptions struct {
 	NoFocus bool
 }
 
-func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
+func (v *GoalView) AddFlaw(opts AddFlawOptions) (*Item, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
 		return nil, fmt.Errorf("核心矛盾/攻关内容不能为空")
@@ -635,17 +588,17 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 		return nil, fmt.Errorf("标注 %s 时请通过 --why 说明一句理由", tag)
 	}
 
-	parent := nb.FindItem(opts.UnderID)
+	parent := v.FindItem(opts.UnderID)
 	if parent == nil {
 		return nil, fmt.Errorf("未找到所属路线或上层矛盾 %q（请通过 --under R#|F# 指定）", opts.UnderID)
 	}
-	if nb.IsEffectivelyClosed(parent.ID) {
+	if v.IsEffectivelyClosed(parent.ID) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续在其下派生子矛盾", parent.ID)
 	}
-	if root, used, capRuns, capped := nb.RouteCapExceeded(parent.ID); capped {
+	if root, used, capRuns, capped := v.RouteCapExceeded(parent.ID); capped {
 		msg := fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续向下派生补丁雕花", root.ID, used, capRuns)
 		hint := fmt.Sprintf("请先封存为赛马基线或排除：expnote decide %s freeze --lesson \"成绩与架构天花板\"，然后提出结构机制根本不同的新路线同台赛马", root.ID)
-		if nb.IsWild() {
+		if v.IsWild() {
 			msg = fmt.Sprintf("癫狂闪电门禁拦截（WILD）：新物种 %s 已达 %d/%d 轮极速试错上限，禁止陷入局部打补丁", root.ID, used, capRuns)
 			hint = fmt.Sprintf("活了且有反常识奇异信号请 freeze 收进奇异标本库（expnote decide %s freeze --lesson \"生命体征与奇异信号\"），否则立刻 abandon 换更疯的新物种或做跨物种杂交", root.ID)
 		}
@@ -656,7 +609,7 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 			Hint:    hint,
 		}
 	}
-	if root := nb.RootRouteOf(parent.ID); (root != nil && root.Probation) || parent.Probation {
+	if root := v.RootRouteOf(parent.ID); (root != nil && root.Probation) || parent.Probation {
 		probID := parent.ID
 		if root != nil && root.Probation {
 			probID = root.ID
@@ -664,7 +617,7 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 		return nil, &GateError{
 			Code:    "PROBATION_NO_FLAW",
 			ItemID:  probID,
-			Message: fmt.Sprintf("门禁拦截：%s 当前处于复活试用期（凭 %s 复活），禁止在验证解药真假前向下派生新补丁", probID, nb.FindItem(probID).RevivedFrom),
+			Message: fmt.Sprintf("门禁拦截：%s 当前处于复活试用期（凭 %s 复活），禁止在验证解药真假前向下派生新补丁", probID, v.FindItem(probID).RevivedFrom),
 			Hint:    fmt.Sprintf("请先直接对 %s 跑 1 轮 S 档验证：expnote log %s \"验证是否打破原死因\" --effect support|refute --cost S", probID, probID),
 		}
 	}
@@ -677,9 +630,9 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 		}
 	}
 
-	projectedDepth := nb.UnresolvedFlawDepth(parent.ID) + 1
-	if projectedDepth > nb.Config.MaxDepth {
-		route := nb.RootRouteOf(parent.ID)
+	projectedDepth := v.UnresolvedFlawDepth(parent.ID) + 1
+	if projectedDepth > v.Goal.Config.MaxDepth {
+		route := v.RootRouteOf(parent.ID)
 		routeID := parent.ID
 		if route != nil {
 			routeID = route.ID
@@ -687,30 +640,33 @@ func (nb *Notebook) AddFlaw(opts AddFlawOptions) (*Item, error) {
 		return nil, &GateError{
 			Code:    "DEPTH_EXCEEDED",
 			ItemID:  parent.ID,
-			Message: fmt.Sprintf("门禁拦截：在 %s 下新增子矛盾将使路线 %s 的补丁/矛盾深度达到 %d（上限 %d），禁止继续向下打补丁", parent.ID, routeID, projectedDepth, nb.Config.MaxDepth),
+			Message: fmt.Sprintf("门禁拦截：在 %s 下新增子矛盾将使路线 %s 的补丁/矛盾深度达到 %d（上限 %d），禁止继续向下打补丁", parent.ID, routeID, projectedDepth, v.Goal.Config.MaxDepth),
 			Hint:    fmt.Sprintf("请抬头判断该矛盾是否属于 %s 的本质死结：expnote decide %s abandon --lesson \"...\" 换路线，或 expnote decide %s backtrack --to ... 退回上层", routeID, routeID, parent.ID),
 		}
 	}
 
-	nb.NextFSeq++
+	v.Store.NextFSeq++
 	now := time.Now().UTC()
 	it := &Item{
-		ID:             fmt.Sprintf("F%d", nb.NextFSeq),
+		ID:             fmt.Sprintf("F%d", v.Store.NextFSeq),
+		GoalID:         v.Goal.ID,
 		Kind:           KindFlaw,
 		Title:          title,
 		ParentID:       parent.ID,
-		OriginID:       nb.FocusID,
+		OriginID:       v.Goal.FocusID,
 		Status:         StatusActive,
 		Tag:            tag,
 		TagWhy:         strings.TrimSpace(opts.TagWhy),
-		LastTouchedRun: nb.TotalRuns,
+		LastTouchedRun: v.Goal.TotalRuns,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	nb.Items = append(nb.Items, it)
-	if !opts.NoFocus || nb.FocusID == "" {
-		nb.FocusID = it.ID
+	v.Store.Items = append(v.Store.Items, it)
+	if !opts.NoFocus || v.Goal.FocusID == "" {
+		v.Goal.FocusID = it.ID
 	}
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return it, nil
 }
 
@@ -769,8 +725,8 @@ func (c CostCounts) String() string {
 }
 
 // SubtreeCostCounts aggregates S/M/L run counts for itemID and all descendants.
-func (nb *Notebook) SubtreeCostCounts(itemID string) CostCounts {
-	it := nb.FindItem(itemID)
+func (v *GoalView) SubtreeCostCounts(itemID string) CostCounts {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return CostCounts{}
 	}
@@ -785,8 +741,8 @@ func (nb *Notebook) SubtreeCostCounts(itemID string) CostCounts {
 			c.S++
 		}
 	}
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		sub := nb.SubtreeCostCounts(ch.ID)
+	for _, ch := range v.ChildrenOf(it.ID) {
+		sub := v.SubtreeCostCounts(ch.ID)
 		c.S += sub.S
 		c.M += sub.M
 		c.L += sub.L
@@ -794,9 +750,21 @@ func (nb *Notebook) SubtreeCostCounts(itemID string) CostCounts {
 	return c
 }
 
+// GoalCostCounts aggregates total S/M/L run counts across all routes in this goal.
+func (v *GoalView) GoalCostCounts() CostCounts {
+	var total CostCounts
+	for _, it := range v.Items() {
+		sub := v.ItemCostCounts(it.ID)
+		total.S += sub.S
+		total.M += sub.M
+		total.L += sub.L
+	}
+	return total
+}
+
 // ItemCostCounts aggregates S/M/L run counts for itemID alone.
-func (nb *Notebook) ItemCostCounts(itemID string) CostCounts {
-	it := nb.FindItem(itemID)
+func (v *GoalView) ItemCostCounts(itemID string) CostCounts {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return CostCounts{}
 	}
@@ -814,27 +782,25 @@ func (nb *Notebook) ItemCostCounts(itemID string) CostCounts {
 	return c
 }
 
-// hasUnresolvedStalledFlaw reports whether routeID still carries any live (active/paused)
-// descendant flaw that is stalling (StallCount >= 2), blocked, or at depth >= 2.
-func (nb *Notebook) hasUnresolvedStalledFlaw(routeID string) bool {
-	for _, ch := range nb.ChildrenOf(routeID) {
-		if nb.isSubtreeStalledFlaw(ch.ID) {
+func (v *GoalView) hasUnresolvedStalledFlaw(routeID string) bool {
+	for _, ch := range v.ChildrenOf(routeID) {
+		if v.isSubtreeStalledFlaw(ch.ID) {
 			return true
 		}
 	}
 	return false
 }
 
-func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
-	it := nb.FindItem(itemID)
+func (v *GoalView) isSubtreeStalledFlaw(itemID string) bool {
+	it := v.FindItem(itemID)
 	if it == nil || it.Status == StatusAbandoned || it.Status == StatusResolved {
 		return false
 	}
-	if it.ReviewRequired || it.StallCount >= 2 || nb.UnresolvedFlawDepth(it.ID) >= 2 {
+	if it.ReviewRequired || it.StallCount >= 2 || v.UnresolvedFlawDepth(it.ID) >= 2 {
 		return true
 	}
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		if nb.isSubtreeStalledFlaw(ch.ID) {
+	for _, ch := range v.ChildrenOf(it.ID) {
+		if v.isSubtreeStalledFlaw(ch.ID) {
 			return true
 		}
 	}
@@ -842,19 +808,18 @@ func (nb *Notebook) isSubtreeStalledFlaw(itemID string) bool {
 }
 
 // IsBreakthroughRoute reports whether routeID qualifies for 1->10 exploit status.
-// In wild mode, routes never lock into 1->10 exploit; switch back to normal mode for SOTA showdowns.
-func (nb *Notebook) IsBreakthroughRoute(routeID string) bool {
-	if nb.IsWild() {
+func (v *GoalView) IsBreakthroughRoute(routeID string) bool {
+	if v.IsWild() {
 		return false
 	}
-	r := nb.FindItem(routeID)
+	r := v.FindItem(routeID)
 	if r == nil || r.Kind != KindRoute {
 		return false
 	}
 	if r.Status == StatusAbandoned || r.Status == StatusBaseline || r.ReviewRequired || r.Probation {
 		return false
 	}
-	if nb.hasUnresolvedStalledFlaw(r.ID) {
+	if v.hasUnresolvedStalledFlaw(r.ID) {
 		return false
 	}
 	if r.Status == StatusResolved {
@@ -867,59 +832,57 @@ func (nb *Notebook) IsBreakthroughRoute(routeID string) bool {
 	return latest.Effect == EffectSupport && (latest.EffectiveCost() == CostM || latest.EffectiveCost() == CostL)
 }
 
-// BreakthroughRoutes returns live routes that genuinely earned 1->10 exploit status:
-//  1. Resolved directly, OR latest direct end-to-end run is EffectSupport at M/L tier
-//     (an S-tier probe alone does not unlock 1->10 exploit);
-//  2. No unresolved stalled or deep descendant flaws hanging underneath.
-func (nb *Notebook) BreakthroughRoutes() []*Item {
+// BreakthroughRoutes returns live routes that genuinely earned 1->10 exploit status.
+func (v *GoalView) BreakthroughRoutes() []*Item {
 	var out []*Item
-	for _, r := range nb.Routes() {
-		if nb.IsBreakthroughRoute(r.ID) {
+	for _, r := range v.Routes() {
+		if v.IsBreakthroughRoute(r.ID) {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// ResearchPhase objectively infers the current budget allocation phase.
-func (nb *Notebook) ResearchPhase() string {
-	if len(nb.BlockedItems()) > 0 {
+// ResearchPhase objectively infers the current budget allocation phase for this goal.
+func (v *GoalView) ResearchPhase() string {
+	if len(v.BlockedItems()) > 0 {
 		return PhaseReviewStall
 	}
-	if focus := nb.FindItem(nb.FocusID); focus != nil && !nb.IsEffectivelyClosed(focus.ID) {
-		if _, _, _, capped := nb.RouteCapExceeded(focus.ID); capped {
+	if focus := v.FindItem(v.Goal.FocusID); focus != nil && !v.IsEffectivelyClosed(focus.ID) {
+		if _, _, _, capped := v.RouteCapExceeded(focus.ID); capped {
 			return PhaseReviewStall
 		}
-		if nb.UnresolvedFlawDepth(focus.ID) >= 2 || focus.StallCount >= 2 {
+		if v.UnresolvedFlawDepth(focus.ID) >= 2 || focus.StallCount >= 2 {
 			return PhaseReviewStall
 		}
-		if focus.Kind == KindRoute && nb.hasUnresolvedStalledFlaw(focus.ID) {
+		if focus.Kind == KindRoute && v.hasUnresolvedStalledFlaw(focus.ID) {
 			return PhaseReviewStall
 		}
 	}
-	if nb.IsWild() {
+	if v.IsWild() {
 		return PhaseWild
 	}
-	if len(nb.BreakthroughRoutes()) > 0 {
+	if len(v.BreakthroughRoutes()) > 0 {
 		return PhaseExploit
 	}
 	return PhaseExplore
 }
 
-// AddSpark attaches a cross-route insight from sourceID to targetID (e.g., an abandoned route).
-func (nb *Notebook) AddSpark(targetID, fromID, note string) (*Item, *Spark, error) {
-	target := nb.FindItem(targetID)
+// AddSpark attaches a cross-route (or cross-goal!) insight from sourceID to targetID.
+func (v *GoalView) AddSpark(targetID, fromID, note string) (*Item, *Spark, error) {
+	target := v.FindItem(targetID)
 	if target == nil {
 		return nil, nil, fmt.Errorf("未找到目标路线或矛盾 %q", targetID)
 	}
-	from := nb.FindItem(fromID)
+	// Allow source to come from any goal in the global store!
+	from := v.Store.FindItem(fromID)
 	if from == nil {
 		return nil, nil, fmt.Errorf("未找到火花来源节点 %q", fromID)
 	}
 	if target.ID == from.ID {
 		return nil, nil, fmt.Errorf("跨路火花的来源与目标不能是同一个节点")
 	}
-	if nb.IsAncestor(target.ID, from.ID) {
+	if v.IsAncestor(target.ID, from.ID) {
 		return nil, nil, fmt.Errorf("%s 是 %s 自身的下属子节点，不能作为跨路线火花来源", from.ID, target.ID)
 	}
 	trimmed := strings.TrimSpace(note)
@@ -942,6 +905,8 @@ func (nb *Notebook) AddSpark(targetID, fromID, note string) (*Item, *Spark, erro
 				target.Sparks[i].Note = trimmed
 				target.Sparks[i].UpdatedAt = now
 				target.UpdatedAt = now
+				v.Goal.UpdatedAt = now
+				v.Store.UpdatedAt = now
 				return target, &target.Sparks[i], nil
 			}
 		}
@@ -956,16 +921,18 @@ func (nb *Notebook) AddSpark(targetID, fromID, note string) (*Item, *Spark, erro
 	}
 	target.Sparks = append(target.Sparks, sp)
 	target.UpdatedAt = now
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return target, &target.Sparks[len(target.Sparks)-1], nil
 }
 
 // DismissSpark marks an open cross-route spark as disproved so it no longer lights up.
-func (nb *Notebook) DismissSpark(targetID, fromID, outcome string) (*Item, error) {
-	target := nb.FindItem(targetID)
+func (v *GoalView) DismissSpark(targetID, fromID, outcome string) (*Item, error) {
+	target := v.FindItem(targetID)
 	if target == nil {
 		return nil, fmt.Errorf("未找到目标路线或矛盾 %q", targetID)
 	}
-	from := nb.FindItem(fromID)
+	from := v.Store.FindItem(fromID)
 	if from == nil {
 		return nil, fmt.Errorf("未找到火花来源节点 %q", fromID)
 	}
@@ -980,13 +947,15 @@ func (nb *Notebook) DismissSpark(targetID, fromID, outcome string) (*Item, error
 			target.Sparks[i].Outcome = reason
 			target.Sparks[i].UpdatedAt = now
 			target.UpdatedAt = now
+			v.Goal.UpdatedAt = now
+			v.Store.UpdatedAt = now
 			return target, nil
 		}
 	}
 	return nil, fmt.Errorf("%s 上未找到来自 %s 的待验火花", target.ID, from.ID)
 }
 
-func (nb *Notebook) hasDisprovedSpark(target *Item, fromID string) (Spark, bool) {
+func (v *GoalView) hasDisprovedSpark(target *Item, fromID string) (Spark, bool) {
 	for _, sp := range target.Sparks {
 		if sp.FromID == fromID && sp.Status == SparkDisproved {
 			return sp, true
@@ -995,7 +964,7 @@ func (nb *Notebook) hasDisprovedSpark(target *Item, fromID string) (Spark, bool)
 	return Spark{}, false
 }
 
-func (nb *Notebook) markSparkStatus(target *Item, fromID, status, outcome string) {
+func (v *GoalView) markSparkStatus(target *Item, fromID, status, outcome string) {
 	if fromID == "" {
 		return
 	}
@@ -1011,38 +980,34 @@ func (nb *Notebook) markSparkStatus(target *Item, fromID, status, outcome string
 }
 
 // BudgetHints produces 1-3 concrete, objective Meta Method budget allocation hints.
-func (nb *Notebook) BudgetHints() []string {
+func (v *GoalView) BudgetHints() []string {
 	var hints []string
-	phase := nb.ResearchPhase()
-	breakthroughs := nb.BreakthroughRoutes()
+	phase := v.ResearchPhase()
+	breakthroughs := v.BreakthroughRoutes()
 
-	// 0. If currently in revive probation, prioritize verifying the spark cleanly.
-	focus := nb.FindItem(nb.FocusID)
-	if focus != nil && focus.Probation && !nb.IsEffectivelyAbandoned(focus.ID) {
+	focus := v.FindItem(v.Goal.FocusID)
+	if focus != nil && focus.Probation && !v.IsEffectivelyAbandoned(focus.ID) {
 		hints = append(hints, fmt.Sprintf("复活试用期：%s 凭 %s 复活（剩 %d 轮），请直接用 S 档验证是否打破原死因，试用期内禁止下钻打补丁。",
 			focus.ID, focus.RevivedFrom, focus.ApprovedBudget))
 	}
 
-	// 0b. If current focus is an early-stage paradigm-shift route (with Breaks != ""),
-	// remind evaluator to use the "common bottleneck lever" instead of premature full-gate killing.
-	if focus != nil && !nb.IsEffectivelyClosed(focus.ID) {
-		if root := nb.RootRouteOf(focus.ID); root != nil && strings.TrimSpace(root.Breaks) != "" && nb.SubtreeRunCount(root.ID) < 2 {
+	if focus != nil && !v.IsEffectivelyClosed(focus.ID) {
+		if root := v.RootRouteOf(focus.ID); root != nil && strings.TrimSpace(root.Breaks) != "" && v.SubtreeRunCount(root.ID) < 2 {
 			bn := "前几条路线共同卡死的核心痛点"
-			if len(nb.PremiseAudits) > 0 {
-				bn = nb.PremiseAudits[len(nb.PremiseAudits)-1].CommonBottleneck
+			if len(v.Goal.PremiseAudits) > 0 {
+				bn = v.Goal.PremiseAudits[len(v.Goal.PremiseAudits)-1].CommonBottleneck
 			}
 			hints = append(hints, fmt.Sprintf("破框首轮痛点撬动尺：%s 打破了旧大框（%s），前 1-2 轮优先检验能否撬动共同痛点「%s」，不要求首轮就在全套综合分上胜过满级旧基线；跨范式赛马只锁数据流+总预算+端到端考题外边界。",
 				root.ID, root.Breaks, bn))
 		}
 	}
 
-	// 1. Phase-level allocation posture.
 	switch phase {
 	case PhaseWild:
-		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！允许第一版总分暂输十年 SOTA，只验三条生命体征：①真活了(不NaN/不坍缩/loss真降) ②有反常识奇异信号 ③非换皮乐高。活且怪则 freeze 收进奇异标本库或用 --hybrid 跨物种暴力杂交，没活速杀！", nb.EffectiveMaxRouteRuns()))
+		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！允许第一版总分暂输十年 SOTA，只验三条生命体征：①真活了(不NaN/不坍缩/loss真降) ②有反常识奇异信号 ③非换皮乐高。活且怪则 freeze 收进奇异标本库或用 --hybrid 跨物种暴力杂交，没活速杀！", v.EffectiveMaxRouteRuns()))
 		hints = append(hints, "冷面证伪官(codex)在 WILD 模式下禁止因“总分暂输 SOTA”枪毙新物种，专门负责扒皮假创新/换皮乐高与查泄漏/NaN；孵出真异端标本后用 expnote mode normal 切回严审打榜。")
 	case PhaseExplore:
-		hints = append(hints, fmt.Sprintf("0->1 找范式期（尚无路线通过无卡顿 M/L 端到端验证）：单路线封顶 %d 轮，优先同台赛马比较结构本质不同的路线，到期 freeze 成基线换范式，禁止局部抠小数点雕花。", nb.Config.MaxRouteRuns))
+		hints = append(hints, fmt.Sprintf("0->1 找范式期（尚无路线通过无卡顿 M/L 端到端验证）：单路线封顶 %d 轮，优先同台赛马比较结构本质不同的路线，到期 freeze 成基线换范式，禁止局部抠小数点雕花。", v.Goal.Config.MaxRouteRuns))
 	case PhaseExploit:
 		ids := make([]string, 0, len(breakthroughs))
 		for _, r := range breakthroughs {
@@ -1050,31 +1015,29 @@ func (nb *Notebook) BudgetHints() []string {
 		}
 		hints = append(hints, fmt.Sprintf("1->10 突破放大期（端到端 M/L 级无卡顿过线：%s）：集中 70-80%% 预算打穿主路线，仅留小额 S 档防近视探针。", strings.Join(ids, "/")))
 	case PhaseReviewStall:
-		if nb.IsWild() {
+		if v.IsWild() {
 			hints = append(hints, "WILD 闪电复审：禁止在旧物种上抠补丁！活且有反常识信号立刻 freeze 收标本、无火花立刻 abandon，结合下方跨学科挑衅立更怪异的新物种或 --hybrid 暴力杂交。")
 		} else {
-			hints = append(hints, "撞墙复审期：严禁靠小补丁继续雕花旧架构；若路线已达预算封顶或天花板见底，请直接 freeze 为赛马基线或 abandon，拉出结构本质不同的新路线（优先参考下方 TEAM ALPHA）同台赛马。")
+			hints = append(hints, "撞墙复审期：严禁靠小补丁继续雕花旧架构；若路线已达预算封顶或天花板见底，请直接 freeze 为赛马基线或 abandon，拉出结构本质不同的新路线（优先参考下方全局武器库）同台赛马。")
 		}
 	}
 
-	// 2. Opportunity-cost contrast: current focus is stalling/deep while an untested ★高潜力 route sits at 0 runs.
-	focusStruggling := focus != nil && !nb.IsEffectivelyAbandoned(focus.ID) &&
-		(focus.ReviewRequired || focus.StallCount >= 2 || nb.UnresolvedFlawDepth(focus.ID) >= 2)
+	focusStruggling := focus != nil && !v.IsEffectivelyAbandoned(focus.ID) &&
+		(focus.ReviewRequired || focus.StallCount >= 2 || v.UnresolvedFlawDepth(focus.ID) >= 2)
 	if focusStruggling {
-		for _, it := range nb.Items {
-			if nb.IsEffectivelyAbandoned(it.ID) || it.Status == StatusResolved || it.ID == nb.FocusID {
+		for _, it := range v.Items() {
+			if v.IsEffectivelyAbandoned(it.ID) || it.Status == StatusResolved || it.ID == v.Goal.FocusID {
 				continue
 			}
-			if it.Tag == TagPotential && nb.SubtreeRunCount(it.ID) == 0 {
+			if it.Tag == TagPotential && v.SubtreeRunCount(it.ID) == 0 {
 				hints = append(hints, fmt.Sprintf("机会成本提示：%s 已投入 %s 且收益递减，旁边高潜力 %s「%s」尚为 0 投入——建议先拨 1 次 S 档预算给 %s 验货。",
-					focus.ID, nb.ItemCostCounts(focus.ID).String(), it.ID, it.Title, it.ID))
+					focus.ID, v.ItemCostCounts(focus.ID).String(), it.ID, it.Title, it.ID))
 				break
 			}
 		}
 	}
 
-	// 3. Surface open cross-route sparks on abandoned routes for cheap 1-run S-tier probation verification.
-	for _, r := range nb.Routes() {
+	for _, r := range v.Routes() {
 		if r.Status != StatusAbandoned {
 			continue
 		}
@@ -1088,25 +1051,23 @@ func (nb *Notebook) BudgetHints() []string {
 	}
 afterSparkHint:
 
-	// 4. Warn against heavy L-tier spending on prototype routes lacking an end-to-end link to Goal.
-	for _, r := range nb.Routes() {
+	for _, r := range v.Routes() {
 		if r.Status == StatusAbandoned || r.Status == StatusResolved {
 			continue
 		}
 		if r.EndToEnd == "" {
-			costs := nb.SubtreeCostCounts(r.ID)
+			costs := v.SubtreeCostCounts(r.ID)
 			if costs.L > 0 {
 				hints = append(hints, fmt.Sprintf("越级投入警示：%s 仍为「雏形·未接端到端」，但已消耗 %d 次 L 档重预算；请先补齐接回总目标路径再投重算力。", r.ID, costs.L))
-			} else if !nb.IsWild() && (r.Tag == TagPotential || r.Status == StatusActive) {
+			} else if !v.IsWild() && (r.Tag == TagPotential || r.Status == StatusActive) {
 				hints = append(hints, fmt.Sprintf("雏形约束：%s 尚未明确端到端接回方式，现阶段只批 S 档原理探针，勿直接砸 L 档重预算。", r.ID))
 			}
 			break
 		}
 	}
 
-	// 5. Gentle blind-spot reminder for concrete scenes with zero live route coverage (no hard gate).
-	if len(nb.Routes()) > 0 {
-		if untouched := nb.UntouchedOpenScenes(); len(untouched) > 0 {
+	if len(v.Routes()) > 0 {
+		if untouched := v.UntouchedOpenScenes(); len(untouched) > 0 {
 			maxShow := 3
 			labels := make([]string, 0, maxShow)
 			for i, sc := range untouched {
@@ -1127,10 +1088,8 @@ afterSparkHint:
 		}
 	}
 
-	// 6. Gentle reminder when salvaged positive local weapons (Deltas) from closed routes
-	// are sitting unused by any live route (no hard gate).
 	if phase != PhaseExploit {
-		if unreused := nb.UnreusedActiveDeltas(); len(unreused) > 0 {
+		if unreused := v.UnreusedActiveDeltas(); len(unreused) > 0 {
 			maxShow := 3
 			labels := make([]string, 0, maxShow)
 			for i, d := range unreused {
@@ -1143,7 +1102,7 @@ afterSparkHint:
 			if len(unreused) > maxShow {
 				listing += fmt.Sprintf(" 等 %d 项", len(unreused))
 			}
-			hints = append(hints, fmt.Sprintf("正向武器待复用：本仓已沉淀 %s，当前尚无在研路线复用；立新路线时可借用该机制避免浪费（route 可附 --deltas）。", listing))
+			hints = append(hints, fmt.Sprintf("正向武器待复用：本目标已沉淀 %s，当前尚无在研路线复用；立新路线时可借用该机制避免浪费（route 可附 --deltas）。", listing))
 		}
 	}
 
@@ -1154,9 +1113,9 @@ type LogOptions struct {
 	ItemID  string
 	Summary string
 	Effect  string
-	Cost    string // "S" | "M" | "L" (defaults to "S")
-	Scenes  string // Optional: comma/space-separated Scene IDs probed in this run
-	Emerges string // Optional: comma/space-separated Scene IDs verified as emerged (requires EffectSupport)
+	Cost    string
+	Scenes  string
+	Emerges string
 	Resolve bool
 }
 
@@ -1168,18 +1127,18 @@ type LogResult struct {
 	EmergedScenes   []string
 }
 
-func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
-	it := nb.FindItem(opts.ItemID)
+func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
+	it := v.FindItem(opts.ItemID)
 	if it == nil {
 		return nil, fmt.Errorf("未找到路线或矛盾 %q", opts.ItemID)
 	}
-	if nb.IsEffectivelyClosed(it.ID) {
+	if v.IsEffectivelyClosed(it.ID) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续记录实验", it.ID)
 	}
-	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+	if root, used, capRuns, capped := v.RouteCapExceeded(it.ID); capped {
 		msg := fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续在此路线上追加微调实验", root.ID, used, capRuns)
 		hint := fmt.Sprintf("已剥夺自批 continue 权；请先 expnote decide %s freeze --lesson \"成绩与架构天花板\" 封存为赛马基线（或 abandon），再立结构不同的新路线赛马", root.ID)
-		if nb.IsWild() {
+		if v.IsWild() {
 			msg = fmt.Sprintf("癫狂闪电门禁拦截（WILD）：新物种 %s 已达 %d/%d 轮极速试错上限，禁止继续微调", root.ID, used, capRuns)
 			hint = fmt.Sprintf("有反常识奇异信号请 expnote decide %s freeze --lesson \"生命体征与奇异信号\" 收进奇异标本库，否则立刻 abandon 换新物种或做 --hybrid 跨物种杂交", root.ID)
 		}
@@ -1213,11 +1172,11 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	if opts.Resolve && effect != EffectSupport {
 		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
 	}
-	probedScenes, err := nb.ParseSceneIDs(opts.Scenes)
+	probedScenes, err := v.Store.ParseSceneIDs(opts.Scenes)
 	if err != nil {
 		return nil, err
 	}
-	emergedScenes, err := nb.ParseSceneIDs(opts.Emerges)
+	emergedScenes, err := v.Store.ParseSceneIDs(opts.Emerges)
 	if err != nil {
 		return nil, err
 	}
@@ -1227,23 +1186,23 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	allRunScenes := mergeSceneIDs(probedScenes, emergedScenes)
 
 	var budgetWarning string
-	if nb.IsWild() && (cost == CostM || cost == CostL) {
+	if v.IsWild() && (cost == CostM || cost == CostL) {
 		budgetWarning = fmt.Sprintf("WILD 算力提醒：癫狂求新模式提倡用 S 档 2 轮闪电验活与奇异信号，暂不必砸 %s 档重算力；孵出真标本后再切 expnote mode normal 跑多种子 M/L 正式对决", cost)
 	} else if cost == CostL {
-		root := nb.RootRouteOf(it.ID)
+		root := v.RootRouteOf(it.ID)
 		if it.Probation || (root != nil && root.Probation) {
 			budgetWarning = fmt.Sprintf("越级预算提醒：%s 处于复活试用期，建议先用 S 档验证跨路火花是否打破原死因，勿直接投入 L 档重预算", it.ID)
 		} else if root != nil && root.EndToEnd == "" {
 			budgetWarning = fmt.Sprintf("越级预算提醒：%s 所属路线 %s 仍为「雏形·未接端到端」，建议先过 S/M 档并明确端到端路径后再投 L 档重预算", it.ID, root.ID)
-		} else if root != nil && nb.SubtreeCostCounts(root.ID).Total() == 0 {
+		} else if root != nil && v.SubtreeCostCounts(root.ID).Total() == 0 {
 			budgetWarning = fmt.Sprintf("越级预算提醒：路线 %s 尚未跑过任何 S/M 档廉价探针就直接投入 L 档重预算", root.ID)
 		}
 	}
 
 	now := time.Now().UTC()
-	nb.TotalRuns++
+	v.Goal.TotalRuns++
 	run := Run{
-		Seq:       nb.TotalRuns,
+		Seq:       v.Goal.TotalRuns,
 		Summary:   summary,
 		Effect:    effect,
 		Cost:      cost,
@@ -1253,24 +1212,30 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+
+	for _, sid := range allRunScenes {
+		if sc := v.Store.FindScene(sid); sc != nil && !containsID(sc.GoalIDs, v.Goal.ID) {
+			sc.GoalIDs = append(sc.GoalIDs, v.Goal.ID)
+			sc.UpdatedAt = now
+		}
+	}
 	for _, sid := range emergedScenes {
-		if sc := nb.FindScene(sid); sc != nil {
+		if sc := v.Store.FindScene(sid); sc != nil {
 			sc.Status = SceneEmerged
 			sc.VerifiedBy = it.ID
 			sc.Evidence = summary
 			sc.UpdatedAt = now
 		}
 	}
-	it.LastTouchedRun = nb.TotalRuns
+	it.LastTouchedRun = v.Goal.TotalRuns
 	it.UpdatedAt = now
 	if it.Status == StatusPaused || it.Status == StatusCandidate {
 		it.Status = StatusActive
 	}
-	nb.FocusID = it.ID
+	v.Goal.FocusID = it.ID
 
-	// Direct runs on a Route (end-to-end toward Goal) advance Goal evidence when decisive.
 	if it.Kind == KindRoute && (effect != EffectInconclusive || opts.Resolve) {
-		nb.LastGoalMove = nb.TotalRuns
+		v.Goal.LastGoalMove = v.Goal.TotalRuns
 	}
 
 	triggered := false
@@ -1278,13 +1243,12 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	case EffectSupport:
 		it.StallCount = 0
 		if it.Probation {
-			// Cross-route spark confirmed! Graduate from probation.
 			it.Probation = false
 			it.ApprovedBudget = 0
 			it.StopIf = ""
 			it.ReviewRequired = false
 			it.ReviewReason = ""
-			nb.markSparkStatus(it, it.RevivedFrom, SparkVerified, summary)
+			v.markSparkStatus(it, it.RevivedFrom, SparkVerified, summary)
 			if opts.Resolve {
 				it.Status = StatusResolved
 			}
@@ -1315,18 +1279,17 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 				}
 				triggered = true
 			}
-		} else if it.StallCount >= nb.Config.MaxStall {
+		} else if it.StallCount >= v.Goal.Config.MaxStall {
 			it.ReviewRequired = true
-			it.ReviewReason = fmt.Sprintf("连续 %d 次实验无正向推进（阈值 %d）", it.StallCount, nb.Config.MaxStall)
+			it.ReviewReason = fmt.Sprintf("连续 %d 次实验无正向推进（阈值 %d）", it.StallCount, v.Goal.Config.MaxStall)
 			triggered = true
 		}
 	}
 
-	// Enforce hard route run cap immediately upon reaching EffectiveMaxRouteRuns without a genuine breakthrough.
-	if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+	if root, used, capRuns, capped := v.RouteCapExceeded(it.ID); capped {
 		if !it.ReviewRequired {
 			it.ReviewRequired = true
-			if nb.IsWild() {
+			if v.IsWild() {
 				it.ReviewReason = fmt.Sprintf("WILD 闪电试错已达上限（%d/%d 轮）：活且有奇异信号请 freeze 收进奇异标本库，否则立刻 abandon 换更疯的新物种或做 --hybrid 杂交", used, capRuns)
 			} else {
 				it.ReviewReason = fmt.Sprintf("路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续雕花与自批 continue，请 freeze 封存为基线或切换新架构路线", root.ID, used, capRuns)
@@ -1335,6 +1298,8 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 		triggered = true
 	}
 
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return &LogResult{
 		Item:            it,
 		Run:             run,
@@ -1344,8 +1309,8 @@ func (nb *Notebook) LogRun(opts LogOptions) (*LogResult, error) {
 	}, nil
 }
 
-func (nb *Notebook) TagItem(itemID, rawTag, why string) (*Item, error) {
-	it := nb.FindItem(itemID)
+func (v *GoalView) TagItem(itemID, rawTag, why string) (*Item, error) {
+	it := v.FindItem(itemID)
 	if it == nil {
 		return nil, fmt.Errorf("未找到路线或矛盾 %q", itemID)
 	}
@@ -1363,7 +1328,10 @@ func (nb *Notebook) TagItem(itemID, rawTag, why string) (*Item, error) {
 	} else {
 		it.TagWhy = trimmedWhy
 	}
-	it.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	it.UpdatedAt = now
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return it, nil
 }
 
@@ -1371,15 +1339,15 @@ type DecideOptions struct {
 	ItemID   string
 	Action   string
 	TargetID string
-	FromID   string // For revive: source item ID providing the new evidence/spark
+	FromID   string
 	Budget   int
 	StopIf   string
 	Reason   string
 	Lesson   string
 }
 
-func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
-	it := nb.FindItem(opts.ItemID)
+func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
+	it := v.FindItem(opts.ItemID)
 	if it == nil {
 		return nil, fmt.Errorf("未找到路线或矛盾 %q", opts.ItemID)
 	}
@@ -1387,7 +1355,6 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 	reason := strings.TrimSpace(opts.Reason)
 	lesson := strings.TrimSpace(opts.Lesson)
 	if action == DecisionAbandon || action == DecisionFreeze {
-		// For abandon/freeze, --lesson is required; --reason defaults to --lesson if omitted.
 		if lesson == "" {
 			lesson = reason
 		}
@@ -1410,10 +1377,10 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 
 	switch action {
 	case DecisionContinue:
-		if nb.IsEffectivelyClosed(it.ID) {
+		if v.IsEffectivelyClosed(it.ID) {
 			return nil, fmt.Errorf("%s 已排除或封存为基线，不能选择 continue", it.ID)
 		}
-		if root, used, capRuns, capped := nb.RouteCapExceeded(it.ID); capped {
+		if root, used, capRuns, capped := v.RouteCapExceeded(it.ID); capped {
 			return nil, &GateError{
 				Code:    "ROUTE_CAP_NO_CONTINUE",
 				ItemID:  root.ID,
@@ -1434,12 +1401,12 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		it.ReviewReason = ""
 		it.ApprovedBudget = budget
 		it.StopIf = stopIf
-		nb.FocusID = it.ID
+		v.Goal.FocusID = it.ID
 
 	case DecisionSwitch:
-		target := nb.FindItem(opts.TargetID)
+		target := v.FindItem(opts.TargetID)
 		if target == nil {
-			return nil, fmt.Errorf("switch 必须通过 --to 指定有效的目标路线或矛盾 ID")
+			return nil, fmt.Errorf("switch 必须通过 --to 指定本目标下有效的目标路线或矛盾 ID")
 		}
 		if target.ID == it.ID {
 			return nil, fmt.Errorf("switch 目标不能是当前节点本身")
@@ -1457,14 +1424,14 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive
 		}
-		nb.FocusID = target.ID
+		v.Goal.FocusID = target.ID
 
 	case DecisionBacktrack:
-		target := nb.FindItem(opts.TargetID)
+		target := v.FindItem(opts.TargetID)
 		if target == nil {
 			return nil, fmt.Errorf("backtrack 必须通过 --to 指定有效的上层路线或矛盾 ID")
 		}
-		if !nb.IsAncestor(target.ID, it.ID) {
+		if !v.IsAncestor(target.ID, it.ID) {
 			return nil, fmt.Errorf("%s 不是 %s 的上层祖先；若想切到其他路线请使用 switch", target.ID, it.ID)
 		}
 		if target.Status == StatusAbandoned {
@@ -1480,7 +1447,7 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive
 		}
-		nb.FocusID = target.ID
+		v.Goal.FocusID = target.ID
 
 	case DecisionFreeze:
 		if it.Kind != KindRoute {
@@ -1496,14 +1463,13 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		it.ReviewReason = ""
 		it.ApprovedBudget = 0
 		it.StopIf = ""
-		if nb.FocusID == it.ID || nb.IsAncestor(it.ID, nb.FocusID) {
-			nb.FocusID = ""
+		if v.Goal.FocusID == it.ID || v.IsAncestor(it.ID, v.Goal.FocusID) {
+			v.Goal.FocusID = ""
 		}
 
 	case DecisionAbandon:
 		if it.RevivedFrom != "" {
-			// Dim and record the failed spark as disproved so the same source cannot re-revive.
-			nb.markSparkStatus(it, it.RevivedFrom, SparkDisproved, lesson)
+			v.markSparkStatus(it, it.RevivedFrom, SparkDisproved, lesson)
 		}
 		it.Status = StatusAbandoned
 		it.Lesson = lesson
@@ -1512,16 +1478,15 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		it.ReviewReason = ""
 		it.ApprovedBudget = 0
 		it.StopIf = ""
-		// Clear focus if focus was on this item or any descendant of it.
-		if nb.FocusID == it.ID || nb.IsAncestor(it.ID, nb.FocusID) {
-			nb.FocusID = ""
-			parent := nb.FindItem(it.ParentID)
+		if v.Goal.FocusID == it.ID || v.IsAncestor(it.ID, v.Goal.FocusID) {
+			v.Goal.FocusID = ""
+			parent := v.FindItem(it.ParentID)
 			for parent != nil {
 				if parent.Status != StatusAbandoned {
-					nb.FocusID = parent.ID
+					v.Goal.FocusID = parent.ID
 					break
 				}
-				parent = nb.FindItem(parent.ParentID)
+				parent = v.FindItem(parent.ParentID)
 			}
 		}
 
@@ -1529,17 +1494,18 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		if it.Status != StatusAbandoned && it.Status != StatusBaseline {
 			return nil, fmt.Errorf("%s 当前状态为 %s，只有已排除或已封存基线的路线/节点需要 revive", it.ID, it.Status)
 		}
-		if it.ParentID != "" && nb.IsEffectivelyAbandoned(it.ParentID) {
+		if it.ParentID != "" && v.IsEffectivelyAbandoned(it.ParentID) {
 			return nil, fmt.Errorf("%s 所属上层路线 %s 仍处于已排除状态，请先复活上层路线", it.ID, it.ParentID)
 		}
-		src := nb.FindItem(opts.FromID)
+		// Allow cross-goal revive evidence too!
+		src := v.Store.FindItem(opts.FromID)
 		if src == nil {
 			return nil, fmt.Errorf("revive 必须通过 --from 指定提供新证据的来源节点 ID（禁止无新证据原地复活）")
 		}
-		if src.ID == it.ID || nb.IsAncestor(it.ID, src.ID) {
+		if src.ID == it.ID || v.IsAncestor(it.ID, src.ID) {
 			return nil, fmt.Errorf("不能用 %s 自身或下属节点作为复活证据来源", src.ID)
 		}
-		if disproved, ok := nb.hasDisprovedSpark(it, src.ID); ok {
+		if disproved, ok := v.hasDisprovedSpark(it, src.ID); ok {
 			return nil, &GateError{
 				Code:    "SPARK_DISPROVED",
 				ItemID:  it.ID,
@@ -1563,7 +1529,6 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 			}
 		}
 
-		// Ensure there is an open spark linking src -> it for full audit trail.
 		hasOpen := false
 		for i := range it.Sparks {
 			if it.Sparks[i].FromID == src.ID && it.Sparks[i].Status == SparkOpen {
@@ -1591,16 +1556,16 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		it.ReviewReason = ""
 		it.ApprovedBudget = budget
 		it.StopIf = stopIf
-		nb.FocusID = it.ID
+		v.Goal.FocusID = it.ID
 
 	default:
-		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | switch | backtrack | abandon | revive", opts.Action)
+		return nil, fmt.Errorf("无效决策动作 %q，可选值: continue | switch | backtrack | freeze | abandon | revive", opts.Action)
 	}
 
 	now := time.Now().UTC()
 	it.UpdatedAt = now
 	dec := &Decision{
-		Seq:       len(nb.Decisions) + 1,
+		Seq:       len(v.Goal.Decisions) + 1,
 		ItemID:    it.ID,
 		Action:    action,
 		TargetID:  targetID,
@@ -1609,7 +1574,9 @@ func (nb *Notebook) Decide(opts DecideOptions) (*Decision, error) {
 		Reason:    reason,
 		CreatedAt: now,
 	}
-	nb.Decisions = append(nb.Decisions, dec)
+	v.Goal.Decisions = append(v.Goal.Decisions, dec)
+	v.Goal.UpdatedAt = now
+	v.Store.UpdatedAt = now
 	return dec, nil
 }
 
@@ -1632,13 +1599,13 @@ func normalizeDecisionAction(raw string) string {
 	}
 }
 
-// Alerts inspects the notebook and returns active structural warnings.
-func (nb *Notebook) Alerts() []Alert {
+// Alerts inspects this goal and returns active structural warnings.
+func (v *GoalView) Alerts() []Alert {
 	var alerts []Alert
 	hasSevere := false
 
-	for _, it := range nb.Items {
-		if nb.IsEffectivelyClosed(it.ID) {
+	for _, it := range v.Items() {
+		if v.IsEffectivelyClosed(it.ID) {
 			continue
 		}
 		if it.ReviewRequired {
@@ -1651,14 +1618,14 @@ func (nb *Notebook) Alerts() []Alert {
 		}
 	}
 
-	for _, r := range nb.Routes() {
+	for _, r := range v.Routes() {
 		if r.Status == StatusAbandoned || r.Status == StatusBaseline || r.Status == StatusResolved {
 			continue
 		}
-		if _, used, capRuns, capped := nb.RouteCapExceeded(r.ID); capped {
+		if _, used, capRuns, capped := v.RouteCapExceeded(r.ID); capped {
 			hasSevere = true
 			msg := fmt.Sprintf("路线 %s 已达 0->1 探索上限 %d/%d 轮且未通过无卡顿 M/L 突破，禁止继续雕花与 continue，请 freeze 封存为赛马基线或 abandon 换架构", r.ID, used, capRuns)
-			if nb.IsWild() {
+			if v.IsWild() {
 				msg = fmt.Sprintf("新物种 %s 已达 WILD 闪电试错上限 %d/%d 轮，请立即 freeze 收进奇异标本库或 abandon 换更疯的新物种/杂交", r.ID, used, capRuns)
 			}
 			alerts = append(alerts, Alert{
@@ -1669,13 +1636,13 @@ func (nb *Notebook) Alerts() []Alert {
 		}
 	}
 
-	if closed, needed := nb.ParadigmShiftNeeded(); needed {
+	if closed, needed := v.ParadigmShiftNeeded(); needed {
 		hasSevere = true
 		ids := make([]string, 0, len(closed))
 		for _, r := range closed {
 			ids = append(ids, r.ID)
 		}
-		if audit := nb.LatestCoveringAudit(closed); audit == nil {
+		if audit := v.LatestCoveringAudit(closed); audit == nil {
 			alerts = append(alerts, Alert{
 				Code:    "PREMISE_AUDIT_REQUIRED",
 				ItemID:  ids[len(ids)-1],
@@ -1690,11 +1657,11 @@ func (nb *Notebook) Alerts() []Alert {
 		}
 	}
 
-	if focus := nb.FindItem(nb.FocusID); focus != nil && focus.Status == StatusActive {
-		depth := nb.UnresolvedFlawDepth(focus.ID)
-		if depth >= nb.Config.MaxDepth {
+	if focus := v.FindItem(v.Goal.FocusID); focus != nil && focus.Status == StatusActive {
+		depth := v.UnresolvedFlawDepth(focus.ID)
+		if depth >= v.Goal.Config.MaxDepth {
 			hasSevere = true
-			route := nb.RootRouteOf(focus.ID)
+			route := v.RootRouteOf(focus.ID)
 			routeID := focus.ID
 			if route != nil {
 				routeID = route.ID
@@ -1702,31 +1669,31 @@ func (nb *Notebook) Alerts() []Alert {
 			alerts = append(alerts, Alert{
 				Code:    "DEPTH_LIMIT",
 				ItemID:  focus.ID,
-				Message: fmt.Sprintf("路线 %s 的未解决矛盾深度已达上限 %d/%d（当前 %s），禁止继续打下层补丁，请判断该矛盾能否收口或换路线", routeID, depth, nb.Config.MaxDepth, focus.ID),
+				Message: fmt.Sprintf("路线 %s 的未解决矛盾深度已达上限 %d/%d（当前 %s），禁止继续打下层补丁，请判断该矛盾能否收口或换路线", routeID, depth, v.Goal.Config.MaxDepth, focus.ID),
 			})
 		}
 	}
 
-	if nb.TotalRuns > 0 {
-		sinceGoal := nb.TotalRuns - nb.LastGoalMove
-		if sinceGoal >= nb.Config.MaxStall*2 {
+	if v.Goal.TotalRuns > 0 {
+		sinceGoal := v.Goal.TotalRuns - v.Goal.LastGoalMove
+		if sinceGoal >= v.Goal.Config.MaxStall*2 {
 			alerts = append(alerts, Alert{
 				Code:    "GOAL_DRIFT",
-				ItemID:  nb.FocusID,
+				ItemID:  v.Goal.FocusID,
 				Message: fmt.Sprintf("已连续 %d 轮实验未在路线端到端层更新主目标证据，请核对当前局部攻关是否仍服务总目标", sinceGoal),
 			})
 		}
 	}
 
-	for _, it := range nb.Items {
-		if nb.IsEffectivelyClosed(it.ID) || it.Status == StatusResolved {
+	for _, it := range v.Items() {
+		if v.IsEffectivelyClosed(it.ID) || it.Status == StatusResolved {
 			continue
 		}
-		if it.Tag != TagPotential || it.ID == nb.FocusID {
+		if it.Tag != TagPotential || it.ID == v.Goal.FocusID {
 			continue
 		}
-		idle := nb.TotalRuns - it.LastTouchedRun
-		if idle >= nb.Config.StalePotential || (hasSevere && idle >= 1) {
+		idle := v.Goal.TotalRuns - it.LastTouchedRun
+		if idle >= v.Goal.Config.StalePotential || (hasSevere && idle >= 1) {
 			alerts = append(alerts, Alert{
 				Code:    "STALE_POTENTIAL",
 				ItemID:  it.ID,
@@ -1736,4 +1703,15 @@ func (nb *Notebook) Alerts() []Alert {
 	}
 
 	return alerts
+}
+
+// HasSevereAlert reports whether any severe guardrail alert is active on this goal.
+func (v *GoalView) HasSevereAlert() bool {
+	for _, a := range v.Alerts() {
+		switch a.Code {
+		case "REVIEW_REQUIRED", "DEPTH_LIMIT", "ROUTE_CAP_REACHED", "PREMISE_AUDIT_REQUIRED", "PARADIGM_SHIFT_REQUIRED":
+			return true
+		}
+	}
+	return false
 }

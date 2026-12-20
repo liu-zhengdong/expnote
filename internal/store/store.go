@@ -6,118 +6,206 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
-var ErrNotFound = errors.New("未找到实验笔记本 (.expnote.json)，请先运行 expnote init \"总目标\"")
+var ErrNotFound = errors.New("未找到全局实验库 (~/.expnote/store.json)")
 
-// ResolvePath finds the notebook file path.
-// If explicitPath is non-empty, it returns explicitPath directly.
-// Otherwise it checks EXPNOTE_FILE, then walks upward from startDir looking for DefaultFileName.
-func ResolvePath(explicitPath, startDir string) (string, error) {
-	if explicitPath != "" {
-		return explicitPath, nil
+// ResolveStorePath returns the global expnote store JSON file path.
+// Priority: explicitPath (-f/--file) -> EXPNOTE_FILE -> $EXPNOTE_HOME/store.json -> ~/.expnote/store.json.
+func ResolveStorePath(explicitPath string) (string, error) {
+	if p := strings.TrimSpace(explicitPath); p != "" {
+		return cleanAbsPath(p)
 	}
-	if envPath := os.Getenv("EXPNOTE_FILE"); envPath != "" {
-		return envPath, nil
+	if envFile := strings.TrimSpace(os.Getenv("EXPNOTE_FILE")); envFile != "" {
+		return cleanAbsPath(envFile)
 	}
-	dir := startDir
-	if dir == "" {
-		var err error
-		dir, err = os.Getwd()
+	if envHome := strings.TrimSpace(os.Getenv("EXPNOTE_HOME")); envHome != "" {
+		absHome, err := cleanAbsPath(envHome)
 		if err != nil {
-			return "", fmt.Errorf("获取当前目录失败: %w", err)
+			return "", err
+		}
+		return filepath.Join(absHome, DefaultStoreFileName), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("无法确定用户主目录: %w", err)
+	}
+	return filepath.Join(home, DefaultDirName, DefaultStoreFileName), nil
+}
+
+func cleanAbsPath(p string) (string, error) {
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			p = filepath.Join(home, p[2:])
 		}
 	}
-	absDir, err := filepath.Abs(dir)
+	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
 	}
-	for {
-		candidate := filepath.Join(absDir, DefaultFileName)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, nil
-		}
-		parent := filepath.Dir(absDir)
-		if parent == absDir {
-			return "", ErrNotFound
-		}
-		absDir = parent
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	return filepath.Clean(abs), nil
+}
+
+// NewStore creates an empty v3 global store.
+func NewStore() *Store {
+	now := time.Now().UTC()
+	return &Store{
+		Version:   CurrentVersion,
+		Goals:     []*Goal{},
+		Scenes:    []*Scene{},
+		Deltas:    []*Delta{},
+		Items:     []*Item{},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 }
 
-// InitTargetPath returns the file path where `expnote init` should write.
-func InitTargetPath(explicitPath, startDir string) (string, error) {
-	if explicitPath != "" {
-		return explicitPath, nil
-	}
-	if envPath := os.Getenv("EXPNOTE_FILE"); envPath != "" {
-		return envPath, nil
-	}
-	dir := startDir
-	if dir == "" {
-		var err error
-		dir, err = os.Getwd()
-		if err != nil {
-			return "", fmt.Errorf("获取当前目录失败: %w", err)
-		}
-	}
-	return filepath.Join(dir, DefaultFileName), nil
-}
-
-// Load reads and parses a notebook file.
-func Load(path string) (*Notebook, error) {
+// Load reads and parses the global store JSON. Returns ErrNotFound if absent.
+func Load(path string) (*Store, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("读取笔记本失败: %w", err)
+		return nil, fmt.Errorf("读取全局实验库失败: %w", err)
 	}
-	var nb Notebook
-	if err := json.Unmarshal(data, &nb); err != nil {
-		return nil, fmt.Errorf("解析笔记本 JSON 失败 (%s): %w", path, err)
+
+	var probe struct {
+		Version int    `json:"version"`
+		Goal    string `json:"goal"`
 	}
-	normalizeNotebook(&nb)
-	return &nb, nil
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return nil, fmt.Errorf("解析全局实验库 JSON 失败 (%s): %w", path, err)
+	}
+	if probe.Version > 0 && probe.Version < CurrentVersion && probe.Goal != "" {
+		return nil, fmt.Errorf("%s 是旧版单项目格式 (v%d)，请先运行 expnote import %s 导入全局库", path, probe.Version, path)
+	}
+
+	var st Store
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("解析全局实验库 JSON 失败 (%s): %w", path, err)
+	}
+	normalizeStore(&st)
+	return &st, nil
 }
 
-func normalizeNotebook(nb *Notebook) {
-	if nb.Version == 0 {
-		nb.Version = CurrentVersion
-	}
-	if nb.Config.MaxDepth <= 0 {
-		nb.Config.MaxDepth = DefaultMaxDepth
-	}
-	if nb.Config.MaxStall <= 0 {
-		nb.Config.MaxStall = DefaultMaxStall
-	}
-	if nb.Config.MaxRouteRuns <= 0 {
-		nb.Config.MaxRouteRuns = DefaultMaxRouteRuns
-	}
-	if nb.Config.MaxParadigmRoutes <= 0 {
-		nb.Config.MaxParadigmRoutes = DefaultMaxParadigmRoutes
-	}
-	if nb.Config.StalePotential <= 0 {
-		nb.Config.StalePotential = DefaultStalePotential
-	}
-	if nb.Items == nil {
-		nb.Items = []*Item{}
-	}
-	if nb.NextSSeq < len(nb.Scenes) {
-		nb.NextSSeq = len(nb.Scenes)
-	}
-	if nb.NextDSeq < len(nb.Deltas) {
-		nb.NextDSeq = len(nb.Deltas)
-	}
-}
-
-// Save atomically writes the notebook JSON to disk.
-func Save(path string, nb *Notebook) error {
-	nb.UpdatedAt = time.Now().UTC()
-	data, err := json.MarshalIndent(nb, "", "  ")
+// LoadOrNew loads an existing store or returns a fresh empty Store if the file does not exist yet.
+func LoadOrNew(path string) (*Store, error) {
+	st, err := Load(path)
 	if err != nil {
-		return fmt.Errorf("序列化笔记本失败: %w", err)
+		if errors.Is(err, ErrNotFound) {
+			return NewStore(), nil
+		}
+		return nil, err
+	}
+	return st, nil
+}
+
+func normalizeStore(st *Store) {
+	if st.Version == 0 {
+		st.Version = CurrentVersion
+	}
+	if st.Goals == nil {
+		st.Goals = []*Goal{}
+	}
+	if st.Scenes == nil {
+		st.Scenes = []*Scene{}
+	}
+	if st.Deltas == nil {
+		st.Deltas = []*Delta{}
+	}
+	if st.Items == nil {
+		st.Items = []*Item{}
+	}
+
+	for _, g := range st.Goals {
+		if g.Status == "" {
+			g.Status = GoalActive
+		}
+		normalizeConfig(&g.Config)
+		if n := parseIDSeq(g.ID, 'G'); n > st.NextGSeq {
+			st.NextGSeq = n
+		}
+	}
+	for _, it := range st.Items {
+		if it.Kind == KindRoute {
+			if n := parseIDSeq(it.ID, 'R'); n > st.NextRSeq {
+				st.NextRSeq = n
+			}
+		} else if it.Kind == KindFlaw {
+			if n := parseIDSeq(it.ID, 'F'); n > st.NextFSeq {
+				st.NextFSeq = n
+			}
+		}
+	}
+	for _, sc := range st.Scenes {
+		if sc.Status == "" {
+			sc.Status = SceneOpen
+		}
+		if n := parseIDSeq(sc.ID, 'S'); n > st.NextSSeq {
+			st.NextSSeq = n
+		}
+	}
+	for _, d := range st.Deltas {
+		if d.Status == "" {
+			d.Status = DeltaActive
+		}
+		if n := parseIDSeq(d.ID, 'D'); n > st.NextDSeq {
+			st.NextDSeq = n
+		}
+	}
+}
+
+func normalizeConfig(cfg *Config) {
+	if cfg.MaxDepth <= 0 {
+		cfg.MaxDepth = DefaultMaxDepth
+	}
+	if cfg.MaxStall <= 0 {
+		cfg.MaxStall = DefaultMaxStall
+	}
+	if cfg.MaxRouteRuns <= 0 {
+		cfg.MaxRouteRuns = DefaultMaxRouteRuns
+	}
+	if cfg.WildRouteRuns <= 0 {
+		cfg.WildRouteRuns = DefaultWildRouteRuns
+	}
+	if cfg.MaxParadigmRoutes <= 0 {
+		cfg.MaxParadigmRoutes = DefaultMaxParadigmRoutes
+	}
+	if cfg.StalePotential <= 0 {
+		cfg.StalePotential = DefaultStalePotential
+	}
+}
+
+func parseIDSeq(id string, prefix byte) int {
+	u := strings.ToUpper(strings.TrimSpace(id))
+	if len(u) < 2 || u[0] != prefix {
+		return 0
+	}
+	n, err := strconv.Atoi(u[1:])
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// Save atomically writes the global store JSON to disk.
+func Save(path string, st *Store) error {
+	st.Version = CurrentVersion
+	st.UpdatedAt = time.Now().UTC()
+	if st.CreatedAt.IsZero() {
+		st.CreatedAt = st.UpdatedAt
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化全局实验库失败: %w", err)
 	}
 	data = append(data, '\n')
 
@@ -125,7 +213,7 @@ func Save(path string, nb *Notebook) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("创建目录失败: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".expnote-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".store-*.tmp")
 	if err != nil {
 		return fmt.Errorf("创建临时文件失败: %w", err)
 	}
@@ -153,4 +241,42 @@ func Save(path string, nb *Notebook) error {
 		return fmt.Errorf("原子替换文件失败: %w", err)
 	}
 	return nil
+}
+
+// WithLock acquires an exclusive advisory flock next to path, loads the latest store,
+// executes fn, and atomically persists the store if fn returns save=true and err=nil.
+// This guarantees safe concurrent writes when multiple agents update different goals.
+func WithLock(path string, fn func(st *Store) (save bool, err error)) (*Store, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建目录失败: %w", err)
+	}
+	lockPath := filepath.Join(dir, "."+filepath.Base(path)+".lock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("打开并发锁文件失败: %w", err)
+	}
+	defer lockFile.Close()
+
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, fmt.Errorf("获取并发锁失败: %w", err)
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	}()
+
+	st, err := LoadOrNew(path)
+	if err != nil {
+		return nil, err
+	}
+	shouldSave, fnErr := fn(st)
+	if fnErr != nil {
+		return st, fnErr
+	}
+	if shouldSave {
+		if err := Save(path, st); err != nil {
+			return st, err
+		}
+	}
+	return st, nil
 }

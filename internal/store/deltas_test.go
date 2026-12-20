@@ -1,190 +1,91 @@
 package store
 
 import (
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func createTestProvenDeltasDB(t *testing.T) string {
-	t.Helper()
-	sqliteBin, err := exec.LookPath("sqlite3")
-	if err != nil {
-		t.Skip("sqlite3 not installed")
-	}
-	dbPath := filepath.Join(t.TempDir(), "workspace.db")
-	schema := `CREATE TABLE proven_deltas (
-  delta_key TEXT PRIMARY KEY NOT NULL,
-  domain TEXT NOT NULL,
-  source_project TEXT NOT NULL,
-  beats_baseline TEXT NOT NULL,
-  our_delta TEXT NOT NULL,
-  proven_gain TEXT NOT NULL,
-  valid_scope TEXT NOT NULL,
-  code_ref TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','narrowed','retired')),
-  verified_projects TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(verified_projects)),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-);`
-	cmd := exec.Command(sqliteBin, dbPath)
-	cmd.Stdin = strings.NewReader(schema)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("failed to create test sqlite db: %v (%s)", err, string(out))
-	}
-	return dbPath
-}
+func TestDeltaUnifiedSingleTrackCrossGoalReuseAndProve(t *testing.T) {
+	st := NewStore()
+	g1, _ := st.AddGoal(AddGoalOptions{Title: "目标1", Slug: "wpf"})
+	g2, _ := st.AddGoal(AddGoalOptions{Title: "目标2", Slug: "live-mind"})
+	v1 := st.ViewForGoal(g1)
+	v2 := st.ViewForGoal(g2)
 
-func TestDeltaSalvageReuseHintsAndPromote(t *testing.T) {
-	nb, err := NewNotebook(InitOptions{Goal: "动态现实感知与持续学习模型"})
-	if err != nil {
-		t.Fatalf("NewNotebook failed: %v", err)
-	}
+	r1, _ := v1.AddRoute(AddRouteOptions{Title: "路线1"})
+	_, _ = v1.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionAbandon, Lesson: "整体路线太慢"})
 
-	r1, err := nb.AddRoute(AddRouteOptions{
-		Title:    "外挂检索 + 衰减置信度原型",
-		EndToEnd: "动态事实漂移重查率",
-	})
-	if err != nil {
-		t.Fatalf("AddRoute R1 failed: %v", err)
-	}
-
-	// Salvage a positive weapon D1 from R1, then abandon R1.
-	d1, err := nb.AddDelta(AddDeltaOptions{
-		Title:   "熵驱动不确定性衰减门",
+	// Salvage D1 from abandoned R1 in Goal 1.
+	d1, err := st.AddDelta(AddDeltaOptions{
 		FromID:  r1.ID,
-		Gain:    "在动态事实流上自动触发重查，过时幻觉降 72%",
-		Scope:   "单流事实验证已测，多跳推理待验",
-		CodeRef: "src/memory/decay_gate.py:42",
+		Title:   "弹性对角用量保护",
+		Gain:    "长流漂移 -80%",
+		Scope:   "单流已测",
+		CodeRef: "src/elastic.py:42",
 	})
 	if err != nil {
-		t.Fatalf("AddDelta D1 failed: %v", err)
+		t.Fatalf("AddDelta failed: %v", err)
 	}
-	if d1.ID != "D1" || d1.Status != DeltaActive {
-		t.Fatalf("unexpected D1: %+v", d1)
-	}
-
-	// While R1 is still live, D1 comes from live R1 so no "unreused" nag yet.
-	if len(nb.UnreusedActiveDeltas()) != 0 {
-		t.Fatalf("expected 0 unreused deltas while source route R1 is live")
+	if d1.SourceGoalID != g1.ID || d1.Status != DeltaActive {
+		t.Fatalf("unexpected delta state: %+v", d1)
 	}
 
-	// Abandon R1 -> D1 stays alive as salvaged positive weapon and triggers gentle reuse hint!
-	if _, err := nb.Decide(DecideOptions{
-		ItemID: r1.ID,
-		Action: DecisionAbandon,
-		Lesson: "外挂检索整体架构太重，无法端到端泛化",
+	// Goal 1 hints remind about unreused salvaged D1.
+	if !strings.Contains(strings.Join(v1.BudgetHints(), "\n"), "D1") {
+		t.Fatalf("expected unreused delta hint in Goal 1")
+	}
+
+	// Goal 2 directly reuses D1 without needing any promotion first!
+	r2, err := v2.AddRoute(AddRouteOptions{Title: "跨目标复用路线", Deltas: "D1", EndToEnd: "端到端"})
+	if err != nil {
+		t.Fatalf("cross-goal AddRoute with --deltas D1 failed: %v", err)
+	}
+	usage := st.UsageForDelta("D1", "")
+	if len(usage.LiveRoutes) != 1 || !strings.Contains(usage.LiveRoutes[0], r2.ID) {
+		t.Fatalf("expected cross-goal usage to include %s, got %+v", r2.ID, usage)
+	}
+
+	// Prove D1 enforces required beats-SOTA bar.
+	if _, err := st.ProveDelta(ProveDeltaOptions{DeltaRef: "D1", Domain: "streaming-memory"}); err == nil {
+		t.Fatalf("expected ProveDelta without --beats to fail")
+	}
+	if _, err := st.ProveDelta(ProveDeltaOptions{
+		DeltaRef:      "D1",
+		Key:           "ALPHA-ELASTIC",
+		Domain:        "streaming-memory",
+		BeatsBaseline: "Titans / Fast-Weight MLP",
+		Gain:          "3种子全100%",
+		Scope:         "合成流已证",
+		CodeRef:       "src/elastic.py:42",
 	}); err != nil {
-		t.Fatalf("abandon R1 failed: %v", err)
+		t.Fatalf("ProveDelta failed: %v", err)
 	}
-	if len(nb.UnreusedActiveDeltas()) != 1 || nb.UnreusedActiveDeltas()[0].ID != "D1" {
-		t.Fatalf("expected D1 in UnreusedActiveDeltas after R1 abandoned, got %+v", nb.UnreusedActiveDeltas())
-	}
-	foundReuseHint := false
-	for _, h := range nb.BudgetHints() {
-		if strings.Contains(h, "正向武器待复用") && strings.Contains(h, "D1") {
-			foundReuseHint = true
-		}
-	}
-	if !foundReuseHint {
-		t.Fatalf("expected unreused delta hint, got: %v", nb.BudgetHints())
+	if d1.Status != DeltaProven || st.FindDelta("ALPHA-ELASTIC") != d1 {
+		t.Fatalf("expected D1 proven and findable by Key")
 	}
 
-	// R2 reuses D1 via `--deltas D1` -> usage tracks R2 and unreused hint clears.
-	r2, err := nb.AddRoute(AddRouteOptions{
-		Title:    "端到端可塑神经记忆场",
-		Solves:   "去掉 R1 外挂检索依赖",
-		EndToEnd: "动态现实流长程重查与无损更新",
-		Deltas:   "d1, D1",
-	})
-	if err != nil {
-		t.Fatalf("AddRoute R2 with --deltas failed: %v", err)
+	// Narrowing updates status and scope.
+	if _, err := st.NarrowDelta("ALPHA-ELASTIC", "仅混合流有效，纯代码转Markdown负迁移"); err != nil {
+		t.Fatalf("NarrowDelta failed: %v", err)
 	}
-	if len(r2.UsesDeltas) != 1 || r2.UsesDeltas[0] != "D1" {
-		t.Fatalf("expected R2.UsesDeltas=[D1], got %v", r2.UsesDeltas)
+	if d1.Status != DeltaNarrowed {
+		t.Fatalf("expected narrowed status, got %s", d1.Status)
 	}
-	usage := nb.UsageForDelta("D1")
-	if len(usage.LiveRoutes) != 1 || usage.LiveRoutes[0] != "R2" {
-		t.Fatalf("expected LiveRoutes=[R2], got %+v", usage)
-	}
-	if len(nb.UnreusedActiveDeltas()) != 0 {
-		t.Fatalf("expected 0 unreused deltas once R2 reuses D1")
+	if len(st.ProvenDeltas()) != 1 {
+		t.Fatalf("expected ProvenDeltas to include narrowed delta")
 	}
 
-	// Retire & reopen D2.
-	d2, err := nb.AddDelta(AddDeltaOptions{Title: "临时梯度裁剪技巧"})
-	if err != nil {
-		t.Fatalf("AddDelta D2 failed: %v", err)
-	}
-	if _, err := nb.RetireDelta(d2.ID, "被 RMSNorm 替代"); err != nil {
+	// Retire -> route reuse blocked -> Reopen restores proven status.
+	if _, err := st.RetireDelta("D1", "被新方案替代"); err != nil {
 		t.Fatalf("RetireDelta failed: %v", err)
 	}
-	if _, err := nb.ParseDeltaIDs("D2"); err == nil {
-		t.Fatalf("expected error linking retired delta D2")
+	if _, err := v2.AddRoute(AddRouteOptions{Title: "复用已归档", Deltas: "D1"}); err == nil {
+		t.Fatalf("expected reusing retired delta to fail")
 	}
-	if _, err := nb.ReopenDelta(d2.ID); err != nil {
+	if _, err := st.ReopenDelta("D1"); err != nil {
 		t.Fatalf("ReopenDelta failed: %v", err)
 	}
-
-	// Promote D1 to test SQLite proven_deltas DB.
-	dbPath := createTestProvenDeltasDB(t)
-
-	// Missing --beats must fail cleanly.
-	if _, _, err := nb.PromoteDelta(PromoteDeltaOptions{
-		DeltaID:  "D1",
-		DeltaKey: "ALPHA-ENTROPY-DECAY",
-		Domain:   "streaming-memory",
-		DBPath:   dbPath,
-	}); err == nil || !strings.Contains(err.Error(), "--beats") {
-		t.Fatalf("expected missing --beats error, got: %v", err)
-	}
-
-	// Full promote succeeds, handles SQL quotes safely, and passes read-back verification.
-	promoted, pd, err := nb.PromoteDelta(PromoteDeltaOptions{
-		DeltaID:       "D1",
-		DeltaKey:      "ALPHA-ENTROPY-DECAY",
-		Domain:        "streaming-memory",
-		SourceProject: "live-mind",
-		BeatsBaseline: "Standard RAG + Static EMA (don't decay)",
-		DBPath:        dbPath,
-	})
-	if err != nil {
-		t.Fatalf("PromoteDelta failed: %v", err)
-	}
-	if promoted.Status != DeltaPromoted || promoted.PromotedKey != "ALPHA-ENTROPY-DECAY" {
-		t.Fatalf("unexpected promoted local delta: %+v", promoted)
-	}
-	if pd.DeltaKey != "ALPHA-ENTROPY-DECAY" || !strings.Contains(pd.BeatsBaseline, "don't decay") {
-		t.Fatalf("unexpected read-back ProvenDelta: %+v", pd)
-	}
-
-	// LoadProvenDeltas immediately sees the newly promoted delta!
-	loadedDeltas := LoadProvenDeltas(dbPath)
-	if len(loadedDeltas) != 1 || loadedDeltas[0].DeltaKey != "ALPHA-ENTROPY-DECAY" {
-		t.Fatalf("expected LoadProvenDeltas to return promoted delta, got: %+v", loadedDeltas)
-	}
-
-	// Duplicate promote on same local delta is rejected.
-	if _, _, err := nb.PromoteDelta(PromoteDeltaOptions{
-		DeltaID:       "D1",
-		DeltaKey:      "ALPHA-ENTROPY-DECAY-2",
-		Domain:        "streaming-memory",
-		BeatsBaseline: "foo",
-		DBPath:        dbPath,
-	}); err == nil {
-		t.Fatalf("expected error re-promoting already promoted delta")
-	}
-
-	// Save & load round-trip preserves Deltas and NextDSeq.
-	nbPath := filepath.Join(t.TempDir(), DefaultFileName)
-	if err := Save(nbPath, nb); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-	reloaded, err := Load(nbPath)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-	if reloaded.NextDSeq != 2 || len(reloaded.Deltas) != 2 || reloaded.FindDelta("D1").Status != DeltaPromoted {
-		t.Fatalf("round-trip delta mismatch: %+v", reloaded.Deltas)
+	if d1.Status != DeltaProven {
+		t.Fatalf("expected reopened proven delta to restore DeltaProven, got %s", d1.Status)
 	}
 }

@@ -20,13 +20,13 @@ func IsSceneIDFormat(raw string) bool {
 	return true
 }
 
-// FindScene looks up a scene by ID (case-insensitive).
-func (nb *Notebook) FindScene(id string) *Scene {
+// FindScene looks up a scene globally by ID (case-insensitive).
+func (st *Store) FindScene(id string) *Scene {
 	needle := strings.ToUpper(strings.TrimSpace(id))
 	if needle == "" {
 		return nil
 	}
-	for _, sc := range nb.Scenes {
+	for _, sc := range st.Scenes {
 		if strings.ToUpper(sc.ID) == needle {
 			return sc
 		}
@@ -34,20 +34,35 @@ func (nb *Notebook) FindScene(id string) *Scene {
 	return nil
 }
 
-// ActiveScenes returns all non-retired scenes in creation order.
-func (nb *Notebook) ActiveScenes() []*Scene {
+// ScenesForGoal returns scenes attached to goalID.
+func (st *Store) ScenesForGoal(goalID string) []*Scene {
 	var out []*Scene
-	for _, sc := range nb.Scenes {
-		if sc.Status != SceneRetired {
+	for _, sc := range st.Scenes {
+		if containsID(sc.GoalIDs, goalID) {
 			out = append(out, sc)
 		}
 	}
 	return out
 }
 
-// ParseSceneIDs parses a comma/space-separated list of scene IDs, validates that each
+// UnassignedScenes returns non-retired global scenes with no GoalIDs attached yet.
+func (st *Store) UnassignedScenes(includeRetired bool) []*Scene {
+	var out []*Scene
+	for _, sc := range st.Scenes {
+		if len(sc.GoalIDs) > 0 {
+			continue
+		}
+		if sc.Status == SceneRetired && !includeRetired {
+			continue
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
+// ParseSceneIDs parses a comma/space-separated list of global scene IDs, validates that each
 // exists and is not retired, and returns deduplicated uppercase IDs in order.
-func (nb *Notebook) ParseSceneIDs(raw string) ([]string, error) {
+func (st *Store) ParseSceneIDs(raw string) ([]string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, nil
@@ -62,7 +77,7 @@ func (nb *Notebook) ParseSceneIDs(raw string) ([]string, error) {
 		if id == "" {
 			continue
 		}
-		sc := nb.FindScene(id)
+		sc := st.FindScene(id)
 		if sc == nil {
 			return nil, fmt.Errorf("未找到具体场景 %q（请先运行 expnote scene 添加或查看）", tok)
 		}
@@ -78,21 +93,36 @@ func (nb *Notebook) ParseSceneIDs(raw string) ([]string, error) {
 }
 
 type AddSceneOptions struct {
+	GoalIDs  []string // Empty => global unassigned inspiration/observation
 	Title    string
 	Observed string
 	Expected string
 }
 
-// AddScene appends a concrete phenomenon/scenario anchor under the Goal.
-func (nb *Notebook) AddScene(opts AddSceneOptions) (*Scene, error) {
+// AddScene appends a concrete phenomenon/scenario/inspiration to the global store.
+func (st *Store) AddScene(opts AddSceneOptions) (*Scene, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
 		return nil, fmt.Errorf("具体场景标题或观察内容不能为空")
 	}
-	nb.NextSSeq++
+	var goalIDs []string
+	for _, ref := range opts.GoalIDs {
+		if strings.TrimSpace(ref) == "" {
+			continue
+		}
+		g := st.FindGoal(ref)
+		if g == nil {
+			return nil, fmt.Errorf("未找到目标 %q", ref)
+		}
+		if !containsID(goalIDs, g.ID) {
+			goalIDs = append(goalIDs, g.ID)
+		}
+	}
+	st.NextSSeq++
 	now := time.Now().UTC()
 	sc := &Scene{
-		ID:        fmt.Sprintf("S%d", nb.NextSSeq),
+		ID:        fmt.Sprintf("S%d", st.NextSSeq),
+		GoalIDs:   goalIDs,
 		Title:     title,
 		Observed:  strings.TrimSpace(opts.Observed),
 		Expected:  strings.TrimSpace(opts.Expected),
@@ -100,8 +130,8 @@ func (nb *Notebook) AddScene(opts AddSceneOptions) (*Scene, error) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	nb.Scenes = append(nb.Scenes, sc)
-	nb.UpdatedAt = now
+	st.Scenes = append(st.Scenes, sc)
+	st.UpdatedAt = now
 	return sc, nil
 }
 
@@ -116,8 +146,8 @@ type UpdateSceneOptions struct {
 }
 
 // UpdateScene edits title/observed/expected fields on an existing scene.
-func (nb *Notebook) UpdateScene(opts UpdateSceneOptions) (*Scene, error) {
-	sc := nb.FindScene(opts.ID)
+func (st *Store) UpdateScene(opts UpdateSceneOptions) (*Scene, error) {
+	sc := st.FindScene(opts.ID)
 	if sc == nil {
 		return nil, fmt.Errorf("未找到具体场景 %q", opts.ID)
 	}
@@ -139,13 +169,61 @@ func (nb *Notebook) UpdateScene(opts UpdateSceneOptions) (*Scene, error) {
 	}
 	now := time.Now().UTC()
 	sc.UpdatedAt = now
-	nb.UpdatedAt = now
+	st.UpdatedAt = now
 	return sc, nil
 }
 
+// AttachScene links a scene to a goal (idempotent).
+func (st *Store) AttachScene(sceneID, goalRef string) (*Scene, *Goal, error) {
+	sc := st.FindScene(sceneID)
+	if sc == nil {
+		return nil, nil, fmt.Errorf("未找到具体场景 %q", sceneID)
+	}
+	g := st.FindGoal(goalRef)
+	if g == nil {
+		return nil, nil, fmt.Errorf("未找到目标 %q", goalRef)
+	}
+	if !containsID(sc.GoalIDs, g.ID) {
+		sc.GoalIDs = append(sc.GoalIDs, g.ID)
+		now := time.Now().UTC()
+		sc.UpdatedAt = now
+		st.UpdatedAt = now
+	}
+	return sc, g, nil
+}
+
+// DetachScene unlinks a scene from a goal.
+func (st *Store) DetachScene(sceneID, goalRef string) (*Scene, *Goal, error) {
+	sc := st.FindScene(sceneID)
+	if sc == nil {
+		return nil, nil, fmt.Errorf("未找到具体场景 %q", sceneID)
+	}
+	g := st.FindGoal(goalRef)
+	if g == nil {
+		return nil, nil, fmt.Errorf("未找到目标 %q", goalRef)
+	}
+	var next []string
+	removed := false
+	for _, gid := range sc.GoalIDs {
+		if strings.EqualFold(gid, g.ID) {
+			removed = true
+			continue
+		}
+		next = append(next, gid)
+	}
+	if !removed {
+		return nil, nil, fmt.Errorf("场景 %s 未关联目标 %s", sc.ID, g.ID)
+	}
+	sc.GoalIDs = next
+	now := time.Now().UTC()
+	sc.UpdatedAt = now
+	st.UpdatedAt = now
+	return sc, g, nil
+}
+
 // MarkSceneEmerged marks a scene as verified/emerged with optional source item and evidence.
-func (nb *Notebook) MarkSceneEmerged(sceneID, byID, evidence string) (*Scene, error) {
-	sc := nb.FindScene(sceneID)
+func (st *Store) MarkSceneEmerged(sceneID, byID, evidence string) (*Scene, error) {
+	sc := st.FindScene(sceneID)
 	if sc == nil {
 		return nil, fmt.Errorf("未找到具体场景 %q", sceneID)
 	}
@@ -154,24 +232,27 @@ func (nb *Notebook) MarkSceneEmerged(sceneID, byID, evidence string) (*Scene, er
 	}
 	verifiedBy := ""
 	if trimmedBy := strings.TrimSpace(byID); trimmedBy != "" {
-		it := nb.FindItem(trimmedBy)
+		it := st.FindItem(trimmedBy)
 		if it == nil {
 			return nil, fmt.Errorf("未找到验证路线或矛盾 %q", trimmedBy)
 		}
 		verifiedBy = it.ID
+		if !containsID(sc.GoalIDs, it.GoalID) {
+			sc.GoalIDs = append(sc.GoalIDs, it.GoalID)
+		}
 	}
 	now := time.Now().UTC()
 	sc.Status = SceneEmerged
 	sc.VerifiedBy = verifiedBy
 	sc.Evidence = strings.TrimSpace(evidence)
 	sc.UpdatedAt = now
-	nb.UpdatedAt = now
+	st.UpdatedAt = now
 	return sc, nil
 }
 
 // RetireScene archives a scene out of active focus while preserving history.
-func (nb *Notebook) RetireScene(sceneID, reason string) (*Scene, error) {
-	sc := nb.FindScene(sceneID)
+func (st *Store) RetireScene(sceneID, reason string) (*Scene, error) {
+	sc := st.FindScene(sceneID)
 	if sc == nil {
 		return nil, fmt.Errorf("未找到具体场景 %q", sceneID)
 	}
@@ -181,13 +262,13 @@ func (nb *Notebook) RetireScene(sceneID, reason string) (*Scene, error) {
 		sc.Evidence = r
 	}
 	sc.UpdatedAt = now
-	nb.UpdatedAt = now
+	st.UpdatedAt = now
 	return sc, nil
 }
 
 // ReopenScene restores an emerged or retired scene back to open status.
-func (nb *Notebook) ReopenScene(sceneID string) (*Scene, error) {
-	sc := nb.FindScene(sceneID)
+func (st *Store) ReopenScene(sceneID string) (*Scene, error) {
+	sc := st.FindScene(sceneID)
 	if sc == nil {
 		return nil, fmt.Errorf("未找到具体场景 %q", sceneID)
 	}
@@ -196,7 +277,7 @@ func (nb *Notebook) ReopenScene(sceneID string) (*Scene, error) {
 	sc.VerifiedBy = ""
 	sc.Evidence = ""
 	sc.UpdatedAt = now
-	nb.UpdatedAt = now
+	st.UpdatedAt = now
 	return sc, nil
 }
 
@@ -206,24 +287,34 @@ type SceneCoverage struct {
 	ClosedRoutes []string
 }
 
-// CoverageForScene computes route coverage dynamically from routes and subtree runs.
-func (nb *Notebook) CoverageForScene(sceneID string) SceneCoverage {
+// CoverageForScene computes route coverage across the whole store (or scoped to goalID if non-empty).
+func (st *Store) CoverageForScene(sceneID, goalID string) SceneCoverage {
 	needle := strings.ToUpper(strings.TrimSpace(sceneID))
 	var cov SceneCoverage
-	for _, r := range nb.Routes() {
-		if !nb.routeSubtreeTouchesScene(r, needle) {
+	for _, it := range st.Items {
+		if it.Kind != KindRoute {
 			continue
 		}
-		if r.Status == StatusAbandoned || r.Status == StatusBaseline {
-			cov.ClosedRoutes = append(cov.ClosedRoutes, r.ID)
+		if goalID != "" && !strings.EqualFold(it.GoalID, goalID) {
+			continue
+		}
+		if !st.routeSubtreeTouchesScene(it, needle) {
+			continue
+		}
+		label := it.ID
+		if goalID == "" {
+			label = fmt.Sprintf("%s(%s)", it.ID, st.GoalLabel(it.GoalID))
+		}
+		if it.Status == StatusAbandoned || it.Status == StatusBaseline {
+			cov.ClosedRoutes = append(cov.ClosedRoutes, label)
 		} else {
-			cov.LiveRoutes = append(cov.LiveRoutes, r.ID)
+			cov.LiveRoutes = append(cov.LiveRoutes, label)
 		}
 	}
 	return cov
 }
 
-func (nb *Notebook) routeSubtreeTouchesScene(it *Item, sceneID string) bool {
+func (st *Store) routeSubtreeTouchesScene(it *Item, sceneID string) bool {
 	if containsID(it.Scenes, sceneID) {
 		return true
 	}
@@ -232,22 +323,32 @@ func (nb *Notebook) routeSubtreeTouchesScene(it *Item, sceneID string) bool {
 			return true
 		}
 	}
-	for _, ch := range nb.ChildrenOf(it.ID) {
-		if nb.routeSubtreeTouchesScene(ch, sceneID) {
+	for _, ch := range st.childrenOf(it.ID) {
+		if st.routeSubtreeTouchesScene(ch, sceneID) {
 			return true
 		}
 	}
 	return false
 }
 
-// UntouchedOpenScenes returns open scenes with zero live routes currently covering them.
-func (nb *Notebook) UntouchedOpenScenes() []*Scene {
+func (st *Store) childrenOf(parentID string) []*Item {
+	var out []*Item
+	for _, it := range st.Items {
+		if it.ParentID == parentID && it.Kind == KindFlaw {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// UntouchedOpenScenes returns open scenes attached to this goal with zero live routes covering them.
+func (v *GoalView) UntouchedOpenScenes() []*Scene {
 	var out []*Scene
-	for _, sc := range nb.Scenes {
+	for _, sc := range v.Store.ScenesForGoal(v.Goal.ID) {
 		if sc.Status != SceneOpen {
 			continue
 		}
-		if len(nb.CoverageForScene(sc.ID).LiveRoutes) == 0 {
+		if len(v.Store.CoverageForScene(sc.ID, v.Goal.ID).LiveRoutes) == 0 {
 			out = append(out, sc)
 		}
 	}
@@ -256,20 +357,22 @@ func (nb *Notebook) UntouchedOpenScenes() []*Scene {
 
 // SceneRunRef links a specific run to a scene for detail views (`expnote show S1`).
 type SceneRunRef struct {
+	GoalID  string
 	ItemID  string
 	Run     Run
 	Emerged bool
 }
 
-// RunsForScene returns all runs across the notebook that referenced or verified sceneID.
-func (nb *Notebook) RunsForScene(sceneID string) []SceneRunRef {
+// RunsForScene returns all runs across the global store that referenced or verified sceneID.
+func (st *Store) RunsForScene(sceneID string) []SceneRunRef {
 	needle := strings.ToUpper(strings.TrimSpace(sceneID))
 	var refs []SceneRunRef
-	for _, it := range nb.Items {
+	for _, it := range st.Items {
 		for _, r := range it.Runs {
 			em := containsID(r.Emerges, needle)
 			if em || containsID(r.Scenes, needle) {
 				refs = append(refs, SceneRunRef{
+					GoalID:  it.GoalID,
 					ItemID:  it.ID,
 					Run:     r,
 					Emerged: em,
@@ -281,8 +384,12 @@ func (nb *Notebook) RunsForScene(sceneID string) []SceneRunRef {
 }
 
 func containsID(list []string, target string) bool {
+	needle := strings.ToUpper(strings.TrimSpace(target))
+	if needle == "" {
+		return false
+	}
 	for _, s := range list {
-		if strings.ToUpper(strings.TrimSpace(s)) == target {
+		if strings.ToUpper(strings.TrimSpace(s)) == needle {
 			return true
 		}
 	}

@@ -17,16 +17,22 @@ const (
 	ExitGate  = 2
 )
 
+type globalFlags struct {
+	filePath    string
+	goalRef     string
+	forceGlobal bool
+}
+
 // Run executes the CLI with the given args (excluding argv[0]) and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
-	filePath, rest, err := extractGlobalFileFlag(args)
+	gf, rest, err := extractGlobalFlags(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 
 	if len(rest) == 0 {
-		return cmdStatus(filePath, nil, stdout, stderr)
+		return cmdStatus(gf, nil, stdout, stderr)
 	}
 
 	sub := rest[0]
@@ -37,44 +43,50 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		printHelp(stdout)
 		return ExitOK
 	case "init":
-		return cmdInit(filePath, subArgs, stdout, stderr)
+		return cmdInit(gf, subArgs, stdout, stderr)
+	case "goal", "goals":
+		return cmdGoal(gf, subArgs, stdout, stderr)
 	case "status", "st":
-		return cmdStatus(filePath, subArgs, stdout, stderr)
+		return cmdStatus(gf, subArgs, stdout, stderr)
 	case "scene", "scenes":
-		return cmdScene(filePath, subArgs, stdout, stderr)
+		return cmdScene(gf, subArgs, stdout, stderr)
 	case "delta", "deltas":
-		return cmdDelta(filePath, subArgs, stdout, stderr)
+		return cmdDelta(gf, subArgs, stdout, stderr)
 	case "route":
-		return cmdRoute(filePath, subArgs, stdout, stderr)
+		return cmdRoute(gf, subArgs, stdout, stderr)
 	case "flaw":
-		return cmdFlaw(filePath, subArgs, stdout, stderr)
+		return cmdFlaw(gf, subArgs, stdout, stderr)
 	case "log":
-		return cmdLog(filePath, subArgs, stdout, stderr)
+		return cmdLog(gf, subArgs, stdout, stderr)
 	case "tag":
-		return cmdTag(filePath, subArgs, stdout, stderr)
+		return cmdTag(gf, subArgs, stdout, stderr)
 	case "spark":
-		return cmdSpark(filePath, subArgs, stdout, stderr)
+		return cmdSpark(gf, subArgs, stdout, stderr)
 	case "audit":
-		return cmdAudit(filePath, subArgs, stdout, stderr)
+		return cmdAudit(gf, subArgs, stdout, stderr)
 	case "mode":
-		return cmdMode(filePath, subArgs, stdout, stderr)
+		return cmdMode(gf, subArgs, stdout, stderr)
 	case "decide":
-		return cmdDecide(filePath, subArgs, stdout, stderr)
+		return cmdDecide(gf, subArgs, stdout, stderr)
 	case "show":
-		return cmdShow(filePath, subArgs, stdout, stderr)
+		return cmdShow(gf, subArgs, stdout, stderr)
 	case "alpha":
-		return cmdAlpha(subArgs, stdout, stderr)
+		return cmdAlpha(gf, subArgs, stdout, stderr)
+	case "search":
+		return cmdSearch(gf, subArgs, stdout, stderr)
+	case "import":
+		return cmdImport(gf, subArgs, stdout, stderr)
 	default:
 		if strings.HasPrefix(sub, "-") {
-			return cmdStatus(filePath, rest, stdout, stderr)
+			return cmdStatus(gf, rest, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "未知命令 %q，运行 expnote help 查看用法\n", sub)
 		return ExitError
 	}
 }
 
-func extractGlobalFileFlag(args []string) (string, []string, error) {
-	var filePath string
+func extractGlobalFlags(args []string) (globalFlags, []string, error) {
+	var gf globalFlags
 	var rest []string
 	afterDashDash := false
 	for i := 0; i < len(args); i++ {
@@ -90,23 +102,43 @@ func extractGlobalFileFlag(args []string) (string, []string, error) {
 		}
 		if a == "--file" || a == "-f" {
 			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("%s 需要指定文件路径", a)
+				return gf, nil, fmt.Errorf("%s 需要指定文件路径", a)
 			}
-			filePath = args[i+1]
+			gf.filePath = args[i+1]
 			i++
 			continue
 		}
 		if strings.HasPrefix(a, "--file=") {
-			filePath = strings.TrimPrefix(a, "--file=")
+			gf.filePath = strings.TrimPrefix(a, "--file=")
 			continue
 		}
 		if strings.HasPrefix(a, "-f=") {
-			filePath = strings.TrimPrefix(a, "-f=")
+			gf.filePath = strings.TrimPrefix(a, "-f=")
+			continue
+		}
+		if a == "--goal" || a == "-g" {
+			if i+1 >= len(args) {
+				return gf, nil, fmt.Errorf("%s 需要指定目标 ID 或 slug", a)
+			}
+			gf.goalRef = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--goal=") {
+			gf.goalRef = strings.TrimPrefix(a, "--goal=")
+			continue
+		}
+		if strings.HasPrefix(a, "-g=") {
+			gf.goalRef = strings.TrimPrefix(a, "-g=")
+			continue
+		}
+		if a == "--global" {
+			gf.forceGlobal = true
 			continue
 		}
 		rest = append(rest, a)
 	}
-	return filePath, rest, nil
+	return gf, rest, nil
 }
 
 // reorderArgs moves known flags before positional arguments so Go's flag.FlagSet
@@ -147,105 +179,402 @@ func reorderArgs(args []string, boolFlags, valueFlags map[string]bool) []string 
 	return append(flags, pos...)
 }
 
-func cmdInit(filePath string, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+func resolveStorePath(gf globalFlags) (string, error) {
+	return store.ResolveStorePath(gf.filePath)
+}
+
+func loadStoreReadOnly(gf globalFlags) (string, *store.Store, error) {
+	path, err := resolveStorePath(gf)
+	if err != nil {
+		return "", nil, err
+	}
+	st, err := store.LoadOrNew(path)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, st, nil
+}
+
+// resolveRequiredGoal resolves a goal for goal-scoped commands (route, audit, mode).
+func resolveRequiredGoal(st *store.Store, gf globalFlags) (*store.GoalView, error) {
+	if gf.forceGlobal {
+		return nil, fmt.Errorf("该命令需要明确目标，请移除 --global 并指定 -g <G#|slug>")
+	}
+	g, err := st.ResolveGoal(gf.goalRef, false, "", true)
+	if err != nil {
+		return nil, err
+	}
+	if g != nil {
+		return st.ViewForGoal(g), nil
+	}
+	active := st.ActiveGoals()
+	if len(active) == 0 {
+		return nil, fmt.Errorf("全局库尚无目标，请先运行 expnote goal add \"研究总目标\" [--slug name] [--dir .]")
+	}
+	var names []string
+	for _, ag := range active {
+		names = append(names, st.GoalLabel(ag.ID))
+	}
+	return nil, fmt.Errorf("当前目录未绑定任何目标，请通过 -g <slug> 指定目标或执行 expnote goal use <slug>（已有目标: %s）", strings.Join(names, ", "))
+}
+
+// cmdInit is a convenient alias for `expnote goal add` that binds cwd by default (unless --no-dir).
+func cmdInit(gf globalFlags, args []string, stdout, stderr io.Writer) int {
+	return createGoal(gf, args, true, stdout, stderr)
+}
+
+func createGoal(gf globalFlags, args []string, defaultBindCwd bool, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("goal add", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	slug := fs.String("slug", "", "目标短别名（如 live-mind，省略则按目录名或 G# 生成）")
+	dir := fs.String("dir", "", "绑定项目目录路径（init 默认绑定当前目录，goal add 默认不绑定除非传 --dir）")
+	noDir := fs.Bool("no-dir", false, "不绑定任何本地目录（纯想法/跨项目目标）")
+	use := fs.Bool("use", false, "设为全局默认活跃目标（未绑定目录自动兜底）")
 	maxDepth := fs.Int("max-depth", store.DefaultMaxDepth, "单条路线上未解决矛盾/补丁链最大深度")
 	maxStall := fs.Int("max-stall", store.DefaultMaxStall, "同节点连续无进展告警阈值")
-	maxRouteRuns := fs.Int("max-route-runs", store.DefaultMaxRouteRuns, "0->1 期单条路线累计探索轮次硬上限（到期须 freeze 成基线或 abandon，禁自批 continue）")
-	wildRouteRuns := fs.Int("wild-route-runs", store.DefaultWildRouteRuns, "wild 癫狂模式单物种闪电试错轮次硬上限（默认 2 轮 S 档）")
-	mode := fs.String("mode", store.ModeNormal, "探索模式: normal(常规严审) | wild(癫狂求新)")
-	maxParadigmRoutes := fs.Int("max-paradigm-routes", store.DefaultMaxParadigmRoutes, "0->1 期连续封存/排除多少条路线后强制触发三阶破框物理不变件审计")
+	maxRouteRuns := fs.Int("max-route-runs", store.DefaultMaxRouteRuns, "0->1 期单条路线累计探索轮次硬上限")
+	wildRouteRuns := fs.Int("wild-route-runs", store.DefaultWildRouteRuns, "wild 癫狂模式单物种闪电试错轮次硬上限")
+	mode := fs.String("mode", store.ModeNormal, "探索模式: normal | wild")
+	maxParadigmRoutes := fs.Int("max-paradigm-routes", store.DefaultMaxParadigmRoutes, "连续封闭多少条路线后触发三阶破框审计")
 	stalePotential := fs.Int("stale-potential", store.DefaultStalePotential, "高潜力方向搁置提醒轮数")
-	force := fs.Bool("force", false, "若已存在笔记本则覆盖重建")
 
 	ordered := reorderArgs(args,
-		map[string]bool{"force": true, "h": true, "help": true},
-		map[string]bool{"max-depth": true, "max-stall": true, "max-route-runs": true, "wild-route-runs": true, "mode": true, "max-paradigm-routes": true, "stale-potential": true},
+		map[string]bool{"no-dir": true, "use": true, "h": true, "help": true},
+		map[string]bool{"slug": true, "dir": true, "max-depth": true, "max-stall": true, "max-route-runs": true, "wild-route-runs": true, "mode": true, "max-paradigm-routes": true, "stale-potential": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
-	goal := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if goal == "" {
-		fmt.Fprintln(stderr, "用法: expnote init \"研究总目标\" [--max-depth 3] [--max-stall 3]")
+	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if title == "" {
+		fmt.Fprintln(stderr, "用法: expnote goal add \"研究总目标\" [--slug name] [--dir .] [--mode normal|wild] [--use]")
 		return ExitError
 	}
 
-	targetPath, err := store.InitTargetPath(filePath, "")
+	var dirs []string
+	if !*noDir {
+		if strings.TrimSpace(*dir) != "" {
+			dirs = append(dirs, *dir)
+		} else if defaultBindCwd {
+			if cwd, err := os.Getwd(); err == nil {
+				dirs = append(dirs, cwd)
+			}
+		}
+	}
+
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if !*force {
-		if _, err := os.Stat(targetPath); err == nil {
-			fmt.Fprintf(stderr, "错误: %s 已存在（如需重建请传 --force）\n", targetPath)
-			return ExitError
-		}
-	}
 
-	nb, err := store.NewNotebook(store.InitOptions{
-		Goal:              goal,
-		Mode:              *mode,
-		MaxDepth:          *maxDepth,
-		MaxStall:          *maxStall,
-		MaxRouteRuns:      *maxRouteRuns,
-		WildRouteRuns:     *wildRouteRuns,
-		MaxParadigmRoutes: *maxParadigmRoutes,
-		StalePotential:    *stalePotential,
+	var created *store.Goal
+	st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+		g, err := st.AddGoal(store.AddGoalOptions{
+			Title:             title,
+			Slug:              *slug,
+			Dirs:              dirs,
+			Mode:              *mode,
+			MaxDepth:          *maxDepth,
+			MaxStall:          *maxStall,
+			MaxRouteRuns:      *maxRouteRuns,
+			WildRouteRuns:     *wildRouteRuns,
+			MaxParadigmRoutes: *maxParadigmRoutes,
+			StalePotential:    *stalePotential,
+			SetActive:         *use,
+		})
+		if err != nil {
+			return false, err
+		}
+		created = g
+		return true, nil
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if err := store.Save(targetPath, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已初始化实验笔记本: %s\n\n", targetPath)
-	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+
+	fmt.Fprintf(stdout, "已创建目标 %s (全局库: %s)\n\n", st.GoalLabel(created.ID), compactHomePath(path))
+	RenderOverviewWithOptions(stdout, st.ViewForGoal(created), RenderOptions{ForceAlpha: true})
 	return ExitOK
 }
 
-func cmdStatus(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdGoal(gf globalFlags, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		RenderGlobalOverview(stdout, st, false)
+		return ExitOK
+	}
+
+	sub := args[0]
+	rest := args[1:]
+	switch sub {
+	case "ls", "list":
+		fs := flag.NewFlagSet("goal list", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		all := fs.Bool("all", false, "包含已归档目标")
+		if err := fs.Parse(reorderArgs(rest, map[string]bool{"all": true}, nil)); err != nil {
+			return ExitError
+		}
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		RenderGlobalOverview(stdout, st, *all)
+		return ExitOK
+
+	case "add", "new":
+		return createGoal(gf, rest, false, stdout, stderr)
+
+	case "use":
+		if len(rest) < 1 {
+			fmt.Fprintln(stderr, "用法: expnote goal use <G#|slug|none>")
+			return ExitError
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var target *store.Goal
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			g, err := st.SetActiveGoal(rest[0])
+			if err != nil {
+				return false, err
+			}
+			target = g
+			return true, nil
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		if target == nil {
+			fmt.Fprintln(stdout, "已清除全局默认目标（未绑定目录将显示全局多目标总览）")
+		} else {
+			fmt.Fprintf(stdout, "已将默认目标设为 %s: %s\n", st.GoalLabel(target.ID), target.Title)
+		}
+		return ExitOK
+
+	case "bind":
+		if len(rest) < 1 {
+			fmt.Fprintln(stderr, "用法: expnote goal bind <G#|slug> [目录路径，省略默认当前目录]")
+			return ExitError
+		}
+		dir := ""
+		if len(rest) >= 2 {
+			dir = rest[1]
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var g *store.Goal
+		var bound string
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var bErr error
+			g, bound, bErr = st.BindDir(rest[0], dir)
+			return bErr == nil, bErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已将目录 %s 绑定到目标 %s\n", compactHomePath(bound), st.GoalLabel(g.ID))
+		return ExitOK
+
+	case "unbind":
+		if len(rest) < 1 {
+			fmt.Fprintln(stderr, "用法: expnote goal unbind <G#|slug> [目录路径，省略默认当前目录]")
+			return ExitError
+		}
+		dir := ""
+		if len(rest) >= 2 {
+			dir = rest[1]
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var g *store.Goal
+		var unbound string
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var uErr error
+			g, unbound, uErr = st.UnbindDir(rest[0], dir)
+			return uErr == nil, uErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已解除目录 %s 与目标 %s 的绑定\n", compactHomePath(unbound), st.GoalLabel(g.ID))
+		return ExitOK
+
+	case "archive", "pause", "reopen":
+		if len(rest) < 1 {
+			fmt.Fprintf(stderr, "用法: expnote goal %s <G#|slug>\n", sub)
+			return ExitError
+		}
+		status := store.GoalActive
+		if sub == "archive" {
+			status = store.GoalArchived
+		} else if sub == "pause" {
+			status = store.GoalPaused
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var g *store.Goal
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var sErr error
+			g, sErr = st.SetGoalStatus(rest[0], status)
+			return sErr == nil, sErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已将目标 %s 状态更新为 %s\n", st.GoalLabel(g.ID), goalStatusLabel(g.Status))
+		return ExitOK
+
+	case "edit", "rename":
+		fs := flag.NewFlagSet("goal edit", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		title := fs.String("title", "", "新目标描述")
+		slug := fs.String("slug", "", "新短别名")
+		if err := fs.Parse(reorderArgs(rest, nil, map[string]bool{"title": true, "slug": true})); err != nil {
+			return ExitError
+		}
+		visited := make(map[string]bool)
+		fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+		pos := fs.Args()
+		if len(pos) < 1 {
+			fmt.Fprintln(stderr, "用法: expnote goal edit <G#|slug> [--title \"...\"] [--slug new-slug]")
+			return ExitError
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var g *store.Goal
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var uErr error
+			g, uErr = st.UpdateGoal(pos[0], *title, *slug, visited["title"], visited["slug"])
+			return uErr == nil, uErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已更新目标 %s: %s\n", st.GoalLabel(g.ID), g.Title)
+		return ExitOK
+
+	default:
+		if strings.HasPrefix(sub, "-") {
+			fs := flag.NewFlagSet("goal", flag.ContinueOnError)
+			fs.SetOutput(stderr)
+			all := fs.Bool("all", false, "包含已归档目标")
+			if err := fs.Parse(args); err != nil {
+				return ExitError
+			}
+			_, st, err := loadStoreReadOnly(gf)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			RenderGlobalOverview(stdout, st, *all)
+			return ExitOK
+		}
+		// `expnote goal <G#|slug>` => show that goal's overview.
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		v, err := st.View(sub)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		RenderOverview(stdout, v)
+		return ExitOK
+	}
+}
+
+func cmdStatus(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "存在严重门禁告警时返回退出码 2")
-	all := fs.Bool("all", false, "展开已排除路线和已放弃矛盾的历史子树")
+	all := fs.Bool("all", false, "展开已排除路线和已放弃矛盾的历史子树（全局视图下包含已归档目标）")
+	allGoals := fs.Bool("all-goals", false, "强制查看全局多目标指挥台总览")
 
-	ordered := reorderArgs(args, map[string]bool{"check": true, "all": true, "h": true, "help": true}, nil)
+	ordered := reorderArgs(args, map[string]bool{"check": true, "all": true, "all-goals": true, "h": true, "help": true}, nil)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 
-	_, nb, err := loadNotebook(filePath)
+	_, st, err := loadStoreReadOnly(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	RenderOverviewWithOptions(stdout, nb, RenderOptions{ExpandClosed: *all})
-	if *check {
-		for _, a := range nb.Alerts() {
-			if a.Code == "REVIEW_REQUIRED" || a.Code == "DEPTH_LIMIT" || a.Code == "ROUTE_CAP_REACHED" || a.Code == "PREMISE_AUDIT_REQUIRED" || a.Code == "PARADIGM_SHIFT_REQUIRED" {
-				return ExitGate
+
+	forceGlobal := gf.forceGlobal || *allGoals
+	// Notice: in `status`, if cwd is unbound and no -g is passed, we prefer showing the global dashboard
+	// unless user explicitly pinned ActiveGoal or passed -g.
+	g, err := st.ResolveGoal(gf.goalRef, forceGlobal, "", false)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	if g == nil && !forceGlobal && gf.goalRef == "" && st.ActiveGoal != "" {
+		if active := st.FindGoal(st.ActiveGoal); active != nil && active.Status != store.GoalArchived {
+			g = active
+		}
+	}
+
+	if g == nil {
+		RenderGlobalOverview(stdout, st, *all)
+		if *check {
+			for _, ag := range st.ActiveGoals() {
+				if st.ViewForGoal(ag).HasSevereAlert() {
+					return ExitGate
+				}
 			}
 		}
+		return ExitOK
+	}
+
+	v := st.ViewForGoal(g)
+	RenderOverviewWithOptions(stdout, v, RenderOptions{ExpandClosed: *all})
+	if *check && v.HasSevereAlert() {
+		return ExitGate
 	}
 	return ExitOK
 }
 
-func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdRoute(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("route", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	solves := fs.String("solves", "", "绕开哪条旧路线的什么核心矛盾或天花板")
 	e2e := fs.String("e2e", "", "该路线如何端到端接回总目标（留空则标为雏形）")
-	ceiling := fs.String("ceiling", "", "架构天花板自检：修到100分时它是否真正具备目标核心能力，而非隔离补丁路由器")
-	breaks := fs.String("breaks", "", "三阶破框声明：物理打破前几条封闭路线哪项共享不变件（如抛弃冻结旧骨干/旧外挂接口）")
-	novelty := fs.String("novelty", "", "WILD 模式必填：剥掉现成模块名后，真正新造了什么数学/物理计算动力学")
-	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎了哪条主流教条（如禁外层AdamW/禁全局反传/禁softmax）")
-	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3 或 统计物理+发育生物）")
-	scenes := fs.String("scenes", "", "该路线瞄准的具体场景/现象锚点 ID（逗号分隔，如 S1,S2）")
-	deltas := fs.String("deltas", "", "该路线复用的本仓正向小武器 ID（逗号分隔，如 D1,D2）")
+	ceiling := fs.String("ceiling", "", "架构天花板自检")
+	breaks := fs.String("breaks", "", "三阶破框声明：物理打破前几条封闭路线哪项共享不变件")
+	novelty := fs.String("novelty", "", "WILD 模式必填：新造的数学/物理计算动力学")
+	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎的主流教条")
+	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3）")
+	scenes := fs.String("scenes", "", "瞄准的全局具体场景 ID（逗号分隔，如 S1,S2；未归属场景将自动关联本目标）")
+	deltas := fs.String("deltas", "", "复用的全局正向武器 ID 或代号（逗号分隔，如 D1,D2）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	candidate := fs.Bool("candidate", false, "登记为备选路线，不切换当前焦点")
@@ -259,47 +588,53 @@ func cmdRoute(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote route \"技术路线构想\" [--scenes S1,S2] [--deltas D1,D2] [--novelty \"新机制\"] [--taboo \"踩碎教条\"] [--hybrid \"R1+R3\"] [--breaks \"打破的物理不变件\"] [--solves \"绕开什么矛盾\"] [--e2e \"如何接回总目标\"] [--ceiling \"架构天花板自检\"] [--tag potential|interesting --why \"...\"] [--candidate]")
+		fmt.Fprintln(stderr, "用法: expnote [-g goal] route \"技术路线构想\" [--scenes S1,S2] [--deltas D1,D2] [--solves \"...\"] [--e2e \"...\"] [--ceiling \"...\"] [--candidate]")
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 
-	it, err := nb.AddRoute(store.AddRouteOptions{
-		Title:     title,
-		Solves:    *solves,
-		EndToEnd:  *e2e,
-		Ceiling:   *ceiling,
-		Breaks:    *breaks,
-		Novelty:   *novelty,
-		Taboo:     *taboo,
-		Hybrid:    *hybrid,
-		Scenes:    *scenes,
-		Deltas:    *deltas,
-		Tag:       *tag,
-		TagWhy:    *why,
-		Candidate: *candidate,
+	var v *store.GoalView
+	var it *store.Item
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, rErr = resolveRequiredGoal(st, gf)
+		if rErr != nil {
+			return false, rErr
+		}
+		it, rErr = v.AddRoute(store.AddRouteOptions{
+			Title:     title,
+			Solves:    *solves,
+			EndToEnd:  *e2e,
+			Ceiling:   *ceiling,
+			Breaks:    *breaks,
+			Novelty:   *novelty,
+			Taboo:     *taboo,
+			Hybrid:    *hybrid,
+			Scenes:    *scenes,
+			Deltas:    *deltas,
+			Tag:       *tag,
+			TagWhy:    *why,
+			Candidate: *candidate,
+		})
+		return rErr == nil, rErr
 	})
 	if err != nil {
-		return handleRuleError(err, nb, stdout, stderr)
+		return handleRuleError(err, v, stdout, stderr)
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已立路线 %s: %s\n\n", it.ID, it.Title)
-	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+	fmt.Fprintf(stdout, "已立路线 %s (%s): %s\n\n", it.ID, v.Store.GoalLabel(v.Goal.ID), it.Title)
+	RenderOverviewWithOptions(stdout, v, RenderOptions{ForceAlpha: true})
 	return ExitOK
 }
 
-func cmdFlaw(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdFlaw(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("flaw", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	under := fs.String("under", "", "所属路线或上层矛盾 ID (R# 或 F#)")
+	under := fs.String("under", "", "所属路线或上层矛盾 ID (R# 或 F#，全局自动定位目标)")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	noFocus := fs.Bool("no-focus", false, "仅记录不切换当前焦点")
@@ -317,42 +652,48 @@ func cmdFlaw(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 
-	it, err := nb.AddFlaw(store.AddFlawOptions{
-		Title:   title,
-		UnderID: *under,
-		Tag:     *tag,
-		TagWhy:  *why,
-		NoFocus: *noFocus,
+	var v *store.GoalView
+	var it *store.Item
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, _, rErr = st.ViewForItem(*under)
+		if rErr != nil {
+			return false, rErr
+		}
+		it, rErr = v.AddFlaw(store.AddFlawOptions{
+			Title:   title,
+			UnderID: *under,
+			Tag:     *tag,
+			TagWhy:  *why,
+			NoFocus: *noFocus,
+		})
+		return rErr == nil, rErr
 	})
 	if err != nil {
-		return handleRuleError(err, nb, stdout, stderr)
+		return handleRuleError(err, v, stdout, stderr)
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已记录矛盾 %s (under %s): %s\n\n", it.ID, it.ParentID, it.Title)
-	RenderOverview(stdout, nb)
+	fmt.Fprintf(stdout, "已记录矛盾 %s (under %s | %s): %s\n\n", it.ID, it.ParentID, v.Store.GoalLabel(v.Goal.ID), it.Title)
+	RenderOverview(stdout, v)
 	return ExitOK
 }
 
-func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("log", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
 	cost := fs.String("cost", store.CostS, "实验成本档位: S(快探针) | M(中等验证) | L(重算力/正式卷)")
 	scenes := fs.String("scenes", "", "本次实验触及/探测的具体场景 ID（逗号分隔，如 S1,S2）")
 	emerges := fs.String("emerges", "", "本次正向实验证实已涌现的具体场景 ID（逗号分隔，仅配合 support）")
-	sparks := fs.String("sparks", "", "顺手向另一路线/节点挂一条跨路火花（目标 ID，如 R3）")
+	sparks := fs.String("sparks", "", "顺手向另一路线/节点挂一条跨路/跨目标火花（目标 ID，如 R3）")
 	sparkNote := fs.String("spark-note", "", "跨路火花说明（省略时默认复用本次实验结论）")
 	resolve := fs.Bool("resolve", false, "标记该矛盾已解决或该路线已跑通目标（仅配合 support）")
-	quiet := fs.Bool("quiet", false, "不自动附带打印全局总览")
+	quiet := fs.Bool("quiet", false, "不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
@@ -369,46 +710,60 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	itemID := pos[0]
 	summary := strings.TrimSpace(strings.Join(pos[1:], " "))
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 
-	res, err := nb.LogRun(store.LogOptions{
-		ItemID:  itemID,
-		Summary: summary,
-		Effect:  *effect,
-		Cost:    *cost,
-		Scenes:  *scenes,
-		Emerges: *emerges,
-		Resolve: *resolve,
+	var v *store.GoalView
+	var res *store.LogResult
+	var sparkMsg string
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, _, rErr = st.ViewForItem(itemID)
+		if rErr != nil {
+			return false, rErr
+		}
+		res, rErr = v.LogRun(store.LogOptions{
+			ItemID:  itemID,
+			Summary: summary,
+			Effect:  *effect,
+			Cost:    *cost,
+			Scenes:  *scenes,
+			Emerges: *emerges,
+			Resolve: *resolve,
+		})
+		if rErr != nil {
+			return false, rErr
+		}
+		if strings.TrimSpace(*sparks) != "" {
+			note := strings.TrimSpace(*sparkNote)
+			if note == "" {
+				note = summary
+			}
+			tv, _, tvErr := st.ViewForItem(*sparks)
+			if tvErr != nil {
+				return false, tvErr
+			}
+			target, sp, sErr := tv.AddSpark(*sparks, res.Item.ID, note)
+			if sErr != nil {
+				return false, sErr
+			}
+			sparkMsg = fmt.Sprintf("💡 已挂跨路火花: %s -> %s（%s）\n", sp.FromID, target.ID, sp.Note)
+		}
+		return true, nil
 	})
 	if err != nil {
-		return handleRuleError(err, nb, stdout, stderr)
-	}
-	var sparkMsg string
-	if strings.TrimSpace(*sparks) != "" {
-		note := strings.TrimSpace(*sparkNote)
-		if note == "" {
-			note = summary
-		}
-		target, sp, sErr := nb.AddSpark(*sparks, res.Item.ID, note)
-		if sErr != nil {
-			return handleRuleError(sErr, nb, stdout, stderr)
-		}
-		sparkMsg = fmt.Sprintf("💡 已挂跨路火花: %s -> %s（%s）\n", sp.FromID, target.ID, sp.Note)
-	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
+		return handleRuleError(err, v, stdout, stderr)
 	}
 
 	resolvedText := ""
 	if res.Run.Resolved {
 		resolvedText = " (已标为 resolved)"
 	}
-	fmt.Fprintf(stdout, "已记录 Run #%d -> %s [%s | %s]%s: %s\n", res.Run.Seq, res.Item.ID, res.Run.Effect, res.Run.EffectiveCost(), resolvedText, res.Run.Summary)
+	fmt.Fprintf(stdout, "已记录 Run #%d -> %s (%s) [%s | %s]%s: %s\n",
+		res.Run.Seq, res.Item.ID, v.Store.GoalLabel(v.Goal.ID), res.Run.Effect, res.Run.EffectiveCost(), resolvedText, res.Run.Summary)
 	if len(res.EmergedScenes) > 0 {
 		fmt.Fprintf(stdout, "✓ 已证实具体场景涌现: %s\n", strings.Join(res.EmergedScenes, ", "))
 	}
@@ -423,7 +778,7 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	}
 	if !*quiet {
 		fmt.Fprintln(stdout)
-		RenderOverview(stdout, nb)
+		RenderOverview(stdout, v)
 	}
 	if res.TriggeredReview {
 		return ExitGate
@@ -431,7 +786,7 @@ func cmdLog(filePath string, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdTag(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tag", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
@@ -449,17 +804,23 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	it, err := nb.TagItem(pos[0], pos[1], *why)
+	var v *store.GoalView
+	var it *store.Item
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, _, rErr = st.ViewForItem(pos[0])
+		if rErr != nil {
+			return false, rErr
+		}
+		it, rErr = v.TagItem(pos[0], pos[1], *why)
+		return rErr == nil, rErr
+	})
 	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	if err := store.Save(path, nb); err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
@@ -468,14 +829,14 @@ func cmdTag(filePath string, args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "已将 %s 标记为 %s（%s）\n\n", it.ID, it.Tag, it.TagWhy)
 	}
-	RenderOverview(stdout, nb)
+	RenderOverview(stdout, v)
 	return ExitOK
 }
 
-func cmdSpark(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdSpark(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("spark", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	from := fs.String("from", "", "提供灵感的来源节点 ID（如 F9）")
+	from := fs.String("from", "", "提供灵感的来源节点 ID（支持跨目标，如 F9）")
 	dismiss := fs.Bool("dismiss", false, "将该火花标记为已证伪并熄灭")
 
 	ordered := reorderArgs(args,
@@ -493,40 +854,41 @@ func cmdSpark(filePath string, args []string, stdout, stderr io.Writer) int {
 	targetID := pos[0]
 	note := strings.TrimSpace(strings.Join(pos[1:], " "))
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 
+	var v *store.GoalView
+	var target *store.Item
+	var sp *store.Spark
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, _, rErr = st.ViewForItem(targetID)
+		if rErr != nil {
+			return false, rErr
+		}
+		if *dismiss {
+			target, rErr = v.DismissSpark(targetID, *from, note)
+			return rErr == nil, rErr
+		}
+		target, sp, rErr = v.AddSpark(targetID, *from, note)
+		return rErr == nil, rErr
+	})
+	if err != nil {
+		return handleRuleError(err, v, stdout, stderr)
+	}
 	if *dismiss {
-		target, err := nb.DismissSpark(targetID, *from, note)
-		if err != nil {
-			return handleRuleError(err, nb, stdout, stderr)
-		}
-		if err := store.Save(path, nb); err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
-		}
 		fmt.Fprintf(stdout, "已证伪并熄灭火花 (%s -> %s): %s\n\n", strings.ToUpper(*from), target.ID, note)
-		RenderOverview(stdout, nb)
-		return ExitOK
+	} else {
+		fmt.Fprintf(stdout, "💡 已挂跨路火花: %s -> %s（%s）\n\n", sp.FromID, target.ID, sp.Note)
 	}
-
-	target, sp, err := nb.AddSpark(targetID, *from, note)
-	if err != nil {
-		return handleRuleError(err, nb, stdout, stderr)
-	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "💡 已挂跨路火花: %s -> %s（%s）\n\n", sp.FromID, target.ID, sp.Note)
-	RenderOverview(stdout, nb)
+	RenderOverview(stdout, v)
 	return ExitOK
 }
 
-func cmdAudit(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdAudit(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	invariants := fs.String("invariants", "", "从源码/checkpoint 抽出的前几条封闭路线物理共享不变件")
@@ -541,66 +903,89 @@ func cmdAudit(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	audit, err := nb.AddPremiseAudit(store.PremiseAuditOptions{
-		SharedInvariants: *invariants,
-		CommonBottleneck: *bottleneck,
-		Auditor:          *by,
+	var v *store.GoalView
+	var audit *store.PremiseAudit
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, rErr = resolveRequiredGoal(st, gf)
+		if rErr != nil {
+			return false, rErr
+		}
+		audit, rErr = v.AddPremiseAudit(store.PremiseAuditOptions{
+			SharedInvariants: *invariants,
+			CommonBottleneck: *bottleneck,
+			Auditor:          *by,
+		})
+		return rErr == nil, rErr
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已记录三阶破框物理不变件审计 #%d（覆盖 %s）\n  共享不变件: %s\n  共同痛点:   %s\n\n",
-		audit.Seq, strings.Join(audit.Routes, ", "), audit.SharedInvariants, audit.CommonBottleneck)
-	RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+	fmt.Fprintf(stdout, "已记录三阶破框物理不变件审计 #%d（%s | 覆盖 %s）\n  共享不变件: %s\n  共同痛点:   %s\n\n",
+		audit.Seq, v.Store.GoalLabel(v.Goal.ID), strings.Join(audit.Routes, ", "), audit.SharedInvariants, audit.CommonBottleneck)
+	RenderOverviewWithOptions(stdout, v, RenderOptions{ForceAlpha: true})
 	return ExitOK
 }
 
-func cmdMode(filePath string, args []string, stdout, stderr io.Writer) int {
-	path, nb, err := loadNotebook(filePath)
-	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
+func cmdMode(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stdout, "当前模式: %s（切换命令: expnote mode wild | expnote mode normal）\n", nb.EffectiveMode())
-		if nb.IsWild() {
-			fmt.Fprintf(stdout, "⚡ 当前跨学科挑衅: %s\n", nb.WildProvocation())
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		v, err := resolveRequiredGoal(st, gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "当前模式 (%s): %s（切换命令: expnote mode wild | expnote mode normal）\n", v.Store.GoalLabel(v.Goal.ID), v.EffectiveMode())
+		if v.IsWild() {
+			fmt.Fprintf(stdout, "⚡ 当前跨学科挑衅: %s\n", v.WildProvocation())
 		}
 		return ExitOK
 	}
-	mode, err := nb.SetMode(args[0])
+
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if err := store.Save(path, nb); err != nil {
+	var v *store.GoalView
+	var mode string
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, rErr = resolveRequiredGoal(st, gf)
+		if rErr != nil {
+			return false, rErr
+		}
+		mode, rErr = v.SetMode(args[0])
+		return rErr == nil, rErr
+	})
+	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
 	if mode == store.ModeWild {
-		fmt.Fprintf(stdout, "⚡ 已切入癫狂探索模式（WILD）：强制 --novelty + --taboo 防乐高门禁，单物种 %d 轮 S 档闪电验生命体征，允许暂输 SOTA！\n\n", nb.EffectiveMaxRouteRuns())
+		fmt.Fprintf(stdout, "⚡ 已切入癫狂探索模式（WILD | %s）：强制 --novelty + --taboo 防乐高门禁，单物种 %d 轮 S 档闪电验生命体征，允许暂输 SOTA！\n\n", v.Store.GoalLabel(v.Goal.ID), v.EffectiveMaxRouteRuns())
 	} else {
-		fmt.Fprintf(stdout, "已切回常规严审模式（NORMAL）：单路线 %d 轮赛马配额，按全指标正面撞 SOTA。\n\n", nb.EffectiveMaxRouteRuns())
+		fmt.Fprintf(stdout, "已切回常规严审模式（NORMAL | %s）：单路线 %d 轮赛马配额，按全指标正面撞 SOTA。\n\n", v.Store.GoalLabel(v.Goal.ID), v.EffectiveMaxRouteRuns())
 	}
-	RenderOverview(stdout, nb)
+	RenderOverview(stdout, v)
 	return ExitOK
 }
 
-func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdDecide(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	to := fs.String("to", "", "switch 或 backtrack 的目标节点 ID")
-	from := fs.String("from", "", "revive 复活所依据的新证据来源节点 ID")
+	from := fs.String("from", "", "revive 复活所依据的新证据来源节点 ID（支持跨目标）")
 	budget := fs.Int("budget", 0, "continue(1..5) 或 revive(默认1, 最多2) 允许的实验轮数")
 	stopIf := fs.String("stop-if", "", "continue 或 revive 承诺的可证伪止损条件")
 	reason := fs.String("reason", "", "本次决策理由")
@@ -619,29 +1004,35 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	path, nb, err := loadNotebook(filePath)
+	path, err := resolveStorePath(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	dec, err := nb.Decide(store.DecideOptions{
-		ItemID:   pos[0],
-		Action:   pos[1],
-		TargetID: *to,
-		FromID:   *from,
-		Budget:   *budget,
-		StopIf:   *stopIf,
-		Reason:   *reason,
-		Lesson:   *lesson,
+	var v *store.GoalView
+	var dec *store.Decision
+	_, err = store.WithLock(path, func(st *store.Store) (bool, error) {
+		var rErr error
+		v, _, rErr = st.ViewForItem(pos[0])
+		if rErr != nil {
+			return false, rErr
+		}
+		dec, rErr = v.Decide(store.DecideOptions{
+			ItemID:   pos[0],
+			Action:   pos[1],
+			TargetID: *to,
+			FromID:   *from,
+			Budget:   *budget,
+			StopIf:   *stopIf,
+			Reason:   *reason,
+			Lesson:   *lesson,
+		})
+		return rErr == nil, rErr
 	})
 	if err != nil {
-		return handleRuleError(err, nb, stdout, stderr)
+		return handleRuleError(err, v, stdout, stderr)
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已记录决策 #%d: %s -> %s", dec.Seq, dec.ItemID, dec.Action)
+	fmt.Fprintf(stdout, "已记录决策 #%d (%s): %s -> %s", dec.Seq, v.Store.GoalLabel(v.Goal.ID), dec.ItemID, dec.Action)
 	if dec.TargetID != "" {
 		if dec.Action == store.DecisionRevive {
 			fmt.Fprintf(stdout, " (凭 %s 复活试用)", dec.TargetID)
@@ -653,51 +1044,58 @@ func cmdDecide(filePath string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, " (预算 %d 轮, 止损: %s)", dec.Budget, dec.StopIf)
 	}
 	fmt.Fprintf(stdout, "\n\n")
-	RenderOverview(stdout, nb)
+	RenderOverview(stdout, v)
 	return ExitOK
 }
 
-func cmdScene(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdScene(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("scene", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	obs := fs.String("obs", "", "观察到的现实/人类现象或现有模型痛点")
 	expect := fs.String("expect", "", "期望系统涌现出的目标行为")
 	titleFlag := fs.String("title", "", "更新已有场景的标题（配合 S# 使用）")
+	attach := fs.String("attach", "", "将指定场景关联到目标 (G#|slug)")
+	detach := fs.String("detach", "", "解除指定场景与目标的关联 (G#|slug)")
 	emerge := fs.Bool("emerge", false, "标记指定场景已实测涌现（配合 S# 使用）")
 	by := fs.String("by", "", "标记已涌现时的验证路线或矛盾 ID（如 R3）")
 	evidence := fs.String("evidence", "", "标记已涌现时的实测证据，或归档原因")
 	retire := fs.Bool("retire", false, "归档指定场景（从默认总览隐藏，保留历史）")
 	reopen := fs.Bool("reopen", false, "将已涌现或已归档场景恢复为待验证")
 	all := fs.Bool("all", false, "查看列表时包含已归档场景")
-	quiet := fs.Bool("quiet", false, "修改后不自动附带打印全局总览")
+	quiet := fs.Bool("quiet", false, "修改后不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"emerge": true, "retire": true, "reopen": true, "all": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"obs": true, "expect": true, "title": true, "by": true, "evidence": true},
+		map[string]bool{"obs": true, "expect": true, "title": true, "attach": true, "detach": true, "by": true, "evidence": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 
 	visited := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) {
-		visited[f.Name] = true
-	})
-
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	pos := fs.Args()
-	path, nb, err := loadNotebook(filePath)
-	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
 
 	// No positional args and no mutation flags => list scenes.
-	if len(pos) == 0 && !visited["title"] && !visited["obs"] && !visited["expect"] && !*emerge && !*retire && !*reopen {
-		RenderSceneList(stdout, nb, *all)
+	if len(pos) == 0 && !visited["title"] && !visited["obs"] && !visited["expect"] && !visited["attach"] && !visited["detach"] && !*emerge && !*retire && !*reopen {
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		g, err := st.ResolveGoal(gf.goalRef, gf.forceGlobal, "", false)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		scopedID := ""
+		if g != nil {
+			scopedID = g.ID
+		}
+		RenderSceneList(stdout, st, scopedID, *all)
 		return ExitOK
 	}
 
-	// Check mutually exclusive state transitions.
 	stateActions := 0
 	if *emerge {
 		stateActions++
@@ -713,116 +1111,133 @@ func cmdScene(filePath string, args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	// Branch 1: Targeting an existing scene ID (e.g. `expnote scene S1 ...`).
+	path, err := resolveStorePath(gf)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	// Branch 1: Targeting an existing scene ID (`expnote scene S1 ...`).
 	if len(pos) > 0 && store.IsSceneIDFormat(pos[0]) {
 		sceneID := pos[0]
 		extraText := strings.TrimSpace(strings.Join(pos[1:], " "))
 
-		if *emerge {
-			ev := strings.TrimSpace(*evidence)
-			if ev == "" {
-				ev = extraText
-			}
-			sc, err := nb.MarkSceneEmerged(sceneID, *by, ev)
-			if err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			bySuffix := ""
-			if sc.VerifiedBy != "" {
-				bySuffix = fmt.Sprintf("（由 %s 验证）", sc.VerifiedBy)
-			}
-			fmt.Fprintf(stdout, "✓ 已标记场景 %s 涌现%s: %s\n", sc.ID, bySuffix, sc.Title)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverview(stdout, nb)
-			}
-			return ExitOK
-		}
-
-		if *retire {
-			reason := strings.TrimSpace(*evidence)
-			if reason == "" {
-				reason = extraText
-			}
-			sc, err := nb.RetireScene(sceneID, reason)
-			if err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			fmt.Fprintf(stdout, "已归档场景 %s: %s\n", sc.ID, sc.Title)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverview(stdout, nb)
-			}
-			return ExitOK
-		}
-
-		if *reopen {
-			sc, err := nb.ReopenScene(sceneID)
-			if err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			fmt.Fprintf(stdout, "已恢复场景 %s 为待验证: %s\n", sc.ID, sc.Title)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverview(stdout, nb)
-			}
-			return ExitOK
-		}
-
 		// Bare `expnote scene S1` with no edit flags => show detail view.
-		if !visited["title"] && !visited["obs"] && !visited["expect"] && extraText == "" {
-			sc := nb.FindScene(sceneID)
+		if !visited["title"] && !visited["obs"] && !visited["expect"] && !visited["attach"] && !visited["detach"] && !*emerge && !*retire && !*reopen && extraText == "" {
+			_, st, err := loadStoreReadOnly(gf)
+			if err != nil {
+				fmt.Fprintf(stderr, "错误: %v\n", err)
+				return ExitError
+			}
+			sc := st.FindScene(sceneID)
 			if sc == nil {
 				fmt.Fprintf(stderr, "错误: 未找到具体场景 %q\n", sceneID)
 				return ExitError
 			}
-			RenderSceneDetail(stdout, nb, sc)
+			RenderSceneDetail(stdout, st, sc)
 			return ExitOK
 		}
 
-		sc, err := nb.UpdateScene(store.UpdateSceneOptions{
-			ID:          sceneID,
-			Title:       *titleFlag,
-			Observed:    *obs,
-			Expected:    *expect,
-			SetTitle:    visited["title"],
-			SetObserved: visited["obs"],
-			SetExpected: visited["expect"],
+		var msg string
+		var sc *store.Scene
+		var targetGoal *store.Goal
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			if visited["attach"] {
+				var g *store.Goal
+				var aErr error
+				sc, g, aErr = st.AttachScene(sceneID, *attach)
+				if aErr != nil {
+					return false, aErr
+				}
+				targetGoal = g
+				msg = fmt.Sprintf("已将场景 %s 关联到目标 %s: %s", sc.ID, st.GoalLabel(g.ID), sc.Title)
+				return true, nil
+			}
+			if visited["detach"] {
+				var g *store.Goal
+				var dErr error
+				sc, g, dErr = st.DetachScene(sceneID, *detach)
+				if dErr != nil {
+					return false, dErr
+				}
+				msg = fmt.Sprintf("已解除场景 %s 与目标 %s 的关联", sc.ID, st.GoalLabel(g.ID))
+				return true, nil
+			}
+			if *emerge {
+				ev := strings.TrimSpace(*evidence)
+				if ev == "" {
+					ev = extraText
+				}
+				var eErr error
+				sc, eErr = st.MarkSceneEmerged(sceneID, *by, ev)
+				if eErr != nil {
+					return false, eErr
+				}
+				bySuffix := ""
+				if sc.VerifiedBy != "" {
+					bySuffix = fmt.Sprintf("（由 %s 验证）", sc.VerifiedBy)
+				}
+				msg = fmt.Sprintf("✓ 已标记场景 %s 涌现%s: %s", sc.ID, bySuffix, sc.Title)
+				return true, nil
+			}
+			if *retire {
+				reason := strings.TrimSpace(*evidence)
+				if reason == "" {
+					reason = extraText
+				}
+				var rErr error
+				sc, rErr = st.RetireScene(sceneID, reason)
+				if rErr != nil {
+					return false, rErr
+				}
+				msg = fmt.Sprintf("已归档场景 %s: %s", sc.ID, sc.Title)
+				return true, nil
+			}
+			if *reopen {
+				var rErr error
+				sc, rErr = st.ReopenScene(sceneID)
+				if rErr != nil {
+					return false, rErr
+				}
+				msg = fmt.Sprintf("已恢复场景 %s 为待验证: %s", sc.ID, sc.Title)
+				return true, nil
+			}
+			var uErr error
+			sc, uErr = st.UpdateScene(store.UpdateSceneOptions{
+				ID:          sceneID,
+				Title:       *titleFlag,
+				Observed:    *obs,
+				Expected:    *expect,
+				SetTitle:    visited["title"],
+				SetObserved: visited["obs"],
+				SetExpected: visited["expect"],
+			})
+			if uErr != nil {
+				return false, uErr
+			}
+			msg = fmt.Sprintf("已更新场景 %s: %s", sc.ID, sc.Title)
+			return true, nil
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "错误: %v\n", err)
 			return ExitError
 		}
-		if err := store.Save(path, nb); err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
-		}
-		fmt.Fprintf(stdout, "已更新场景 %s: %s\n", sc.ID, sc.Title)
+		fmt.Fprintln(stdout, msg)
 		if !*quiet {
-			fmt.Fprintln(stdout)
-			RenderOverview(stdout, nb)
+			if targetGoal != nil {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, st.ViewForGoal(targetGoal))
+			} else if g, _ := st.ResolveGoal(gf.goalRef, gf.forceGlobal, "", false); g != nil {
+				fmt.Fprintln(stdout)
+				RenderOverview(stdout, st.ViewForGoal(g))
+			}
 		}
 		return ExitOK
 	}
 
-	// Branch 2: Creating a new scene.
-	if *emerge || *retire || *reopen || visited["by"] {
-		fmt.Fprintln(stderr, "用法: expnote scene <S#> --emerge [--by R#] [--evidence \"...\"] | --retire [\"原因\"] | --reopen")
+	// Branch 2: Creating a new scene (auto-attach to resolved goal if inside bound dir / -g; otherwise unassigned global scene!).
+	if *emerge || *retire || *reopen || visited["by"] || visited["detach"] {
+		fmt.Fprintln(stderr, "用法: expnote scene <S#> --attach <goal> | --emerge [--by R#] [--evidence \"...\"] | --retire [\"原因\"] | --reopen")
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(pos, " "))
@@ -830,31 +1245,58 @@ func cmdScene(filePath string, args []string, stdout, stderr io.Writer) int {
 		title = strings.TrimSpace(*titleFlag)
 	}
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote scene \"场景标题或观察\" [--obs \"观察到的现象/痛点\"] [--expect \"期望涌现的行为\"]")
+		fmt.Fprintln(stderr, "用法: expnote scene \"场景标题或随手灵感\" [--obs \"观察到的现象/痛点\"] [--expect \"期望涌现的行为\"]")
 		return ExitError
 	}
-	sc, err := nb.AddScene(store.AddSceneOptions{
-		Title:    title,
-		Observed: *obs,
-		Expected: *expect,
+
+	var sc *store.Scene
+	var resolvedGoal *store.Goal
+	st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+		var goalIDs []string
+		if visited["attach"] {
+			g := st.FindGoal(*attach)
+			if g == nil {
+				return false, fmt.Errorf("未找到目标 %q", *attach)
+			}
+			resolvedGoal = g
+			goalIDs = append(goalIDs, g.ID)
+		} else {
+			g, rErr := st.ResolveGoal(gf.goalRef, gf.forceGlobal, "", false)
+			if rErr != nil {
+				return false, rErr
+			}
+			if g != nil {
+				resolvedGoal = g
+				goalIDs = append(goalIDs, g.ID)
+			}
+		}
+		var aErr error
+		sc, aErr = st.AddScene(store.AddSceneOptions{
+			GoalIDs:  goalIDs,
+			Title:    title,
+			Observed: *obs,
+			Expected: *expect,
+		})
+		return aErr == nil, aErr
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "已记录具体场景 %s: %s\n", sc.ID, sc.Title)
-	if !*quiet {
-		fmt.Fprintln(stdout)
-		RenderOverview(stdout, nb)
+	if resolvedGoal != nil {
+		fmt.Fprintf(stdout, "已记录具体场景 %s (%s): %s\n", sc.ID, st.GoalLabel(resolvedGoal.ID), sc.Title)
+		if !*quiet {
+			fmt.Fprintln(stdout)
+			RenderOverview(stdout, st.ViewForGoal(resolvedGoal))
+		}
+	} else {
+		fmt.Fprintf(stdout, "已记录全局未归属场景/灵感 %s: %s\n  (后续可用 expnote scene %s --attach <slug> 认领，或直接在新路线中 --scenes %s 关联)\n",
+			sc.ID, sc.Title, sc.ID, sc.ID)
 	}
 	return ExitOK
 }
 
-func cmdDelta(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdDelta(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("delta", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "拆解出来的来源路线或矛盾 ID（如 R1、F3）")
@@ -862,46 +1304,49 @@ func cmdDelta(filePath string, args []string, stdout, stderr io.Writer) int {
 	scope := fs.String("scope", "", "诚实适用边界/注意事项")
 	codeRef := fs.String("code", "", "源码/模块/commit 复用入口（如 src/mem.py:42）")
 	titleFlag := fs.String("title", "", "更新已有小武器的名称（配合 D# 使用）")
-	promote := fs.Bool("promote", false, "将已打赢公开强基线的本仓小武器一键晋升至公共库 proven_deltas（配合 D# 使用）")
-	key := fs.String("key", "", "晋升至公共库时的 delta_key（如 ALPHA-XXX）")
-	domain := fs.String("domain", "", "晋升至公共库时的领域标签（如 streaming-memory）")
-	beats := fs.String("beats", "", "晋升至公共库时明确打赢的公开强基线")
-	project := fs.String("project", "", "晋升至公共库时的来源项目名（省略则自动取笔记本目录名）")
-	ourDelta := fs.String("our-delta", "", "晋升至公共库时的机制描述（省略则复用 D# 标题）")
-	retire := fs.Bool("retire", false, "归档该小武器（如被更简洁方案替代或更严苛考场证伪）")
-	reopen := fs.Bool("reopen", false, "将已归档的小武器恢复为活跃待复用")
+	prove := fs.Bool("prove", false, "将已打赢公开强基线的武器原地升级为 proven 实证武器（配合 D# 使用）")
+	promote := fs.Bool("promote", false, "--prove 的兼容别名")
+	narrow := fs.Bool("narrow", false, "将 proven 武器标记为边界已收缩 narrowed（需配合 --scope）")
+	key := fs.String("key", "", "可选稳定武器代号（如 ALPHA-XXX）")
+	domain := fs.String("domain", "", "领域标签（如 streaming-memory）")
+	beats := fs.String("beats", "", "明确打赢的公开强基线（--prove 必填）")
+	ourDelta := fs.String("our-delta", "", "升级 proven 时的机制描述（省略则复用 D# 标题）")
+	retire := fs.Bool("retire", false, "归档该小武器")
+	reopen := fs.Bool("reopen", false, "将已归档的小武器恢复")
 	reason := fs.String("reason", "", "归档原因")
+	provenOnly := fs.Bool("proven", false, "列表模式只看已实证胜过公开基线的武器")
 	all := fs.Bool("all", false, "查看列表时包含已归档小武器")
-	quiet := fs.Bool("quiet", false, "修改后不自动附带打印全局总览")
+	quiet := fs.Bool("quiet", false, "修改后不自动附带打印总览")
 
 	ordered := reorderArgs(args,
-		map[string]bool{"promote": true, "retire": true, "reopen": true, "all": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"from": true, "gain": true, "scope": true, "code": true, "title": true, "key": true, "domain": true, "beats": true, "project": true, "our-delta": true, "reason": true},
+		map[string]bool{"prove": true, "promote": true, "narrow": true, "retire": true, "reopen": true, "proven": true, "all": true, "quiet": true, "h": true, "help": true},
+		map[string]bool{"from": true, "gain": true, "scope": true, "code": true, "title": true, "key": true, "domain": true, "beats": true, "our-delta": true, "reason": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 
 	visited := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) {
-		visited[f.Name] = true
-	})
-
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	pos := fs.Args()
-	path, nb, err := loadNotebook(filePath)
-	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
+	wantProve := *prove || *promote
 
-	// No positional args and no mutation flags => list local deltas.
-	if len(pos) == 0 && !visited["title"] && !visited["from"] && !visited["gain"] && !visited["scope"] && !visited["code"] && !*promote && !*retire && !*reopen {
-		RenderDeltaList(stdout, nb, *all)
+	// No positional args and no mutation flags => list global deltas.
+	if len(pos) == 0 && !visited["title"] && !visited["from"] && !visited["gain"] && !visited["scope"] && !visited["code"] && !visited["domain"] && !visited["beats"] && !wantProve && !*narrow && !*retire && !*reopen {
+		_, st, err := loadStoreReadOnly(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		RenderDeltaList(stdout, st, *provenOnly, *all)
 		return ExitOK
 	}
 
 	stateActions := 0
-	if *promote {
+	if wantProve {
+		stateActions++
+	}
+	if *narrow {
 		stateActions++
 	}
 	if *retire {
@@ -911,128 +1356,140 @@ func cmdDelta(filePath string, args []string, stdout, stderr io.Writer) int {
 		stateActions++
 	}
 	if stateActions > 1 {
-		fmt.Fprintln(stderr, "错误: --promote、--retire 与 --reopen 不能同时使用")
+		fmt.Fprintln(stderr, "错误: --prove、--narrow、--retire 与 --reopen 不能同时使用")
 		return ExitError
 	}
 
-	// Branch 1: Targeting an existing Delta ID (e.g. `expnote delta D1 ...`).
-	if len(pos) > 0 && store.IsDeltaIDFormat(pos[0]) {
-		deltaID := pos[0]
+	path, err := resolveStorePath(gf)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	// Branch 1: Targeting an existing Delta (by D# or existing Key).
+	isExistingTarget := false
+	if len(pos) > 0 {
+		if store.IsDeltaIDFormat(pos[0]) {
+			isExistingTarget = true
+		} else if _, st, rErr := loadStoreReadOnly(gf); rErr == nil && st.FindDelta(pos[0]) != nil {
+			isExistingTarget = true
+		}
+	}
+
+	if isExistingTarget {
+		deltaRef := pos[0]
 		extraText := strings.TrimSpace(strings.Join(pos[1:], " "))
 
-		if *promote {
-			d, pd, err := nb.PromoteDelta(store.PromoteDeltaOptions{
-				DeltaID:       deltaID,
-				DeltaKey:      *key,
-				Domain:        *domain,
-				SourceProject: *project,
-				BeatsBaseline: *beats,
-				OurDelta:      *ourDelta,
-				ProvenGain:    *gain,
-				ValidScope:    *scope,
-				CodeRef:       *codeRef,
-				NotebookPath:  path,
-			})
+		if !visited["title"] && !visited["domain"] && !visited["from"] && !visited["beats"] && !visited["gain"] && !visited["scope"] && !visited["code"] && !wantProve && !*narrow && !*retire && !*reopen && extraText == "" {
+			_, st, err := loadStoreReadOnly(gf)
 			if err != nil {
 				fmt.Fprintf(stderr, "错误: %v\n", err)
 				return ExitError
 			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			fmt.Fprintf(stdout, "◆ 已将 %s 晋升并回读核验写入公共库 proven_deltas: %s [%s]\n  胜过基线: %s\n",
-				d.ID, pd.DeltaKey, pd.Domain, pd.BeatsBaseline)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
-			}
-			return ExitOK
-		}
-
-		if *retire {
-			note := strings.TrimSpace(*reason)
-			if note == "" {
-				note = extraText
-			}
-			d, err := nb.RetireDelta(deltaID, note)
-			if err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			fmt.Fprintf(stdout, "已归档正向增量 %s: %s\n", d.ID, d.Title)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverview(stdout, nb)
-			}
-			return ExitOK
-		}
-
-		if *reopen {
-			d, err := nb.ReopenDelta(deltaID)
-			if err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			if err := store.Save(path, nb); err != nil {
-				fmt.Fprintf(stderr, "错误: %v\n", err)
-				return ExitError
-			}
-			fmt.Fprintf(stdout, "已恢复正向增量 %s 为活跃待复用: %s\n", d.ID, d.Title)
-			if !*quiet {
-				fmt.Fprintln(stdout)
-				RenderOverview(stdout, nb)
-			}
-			return ExitOK
-		}
-
-		// Bare `expnote delta D1` with no edit flags => show detail view.
-		if !visited["title"] && !visited["from"] && !visited["gain"] && !visited["scope"] && !visited["code"] && extraText == "" {
-			d := nb.FindDelta(deltaID)
+			d := st.FindDelta(deltaRef)
 			if d == nil {
-				fmt.Fprintf(stderr, "错误: 未找到本仓正向增量 %q\n", deltaID)
+				fmt.Fprintf(stderr, "错误: 未找到正向增量 %q\n", deltaRef)
 				return ExitError
 			}
-			RenderDeltaDetail(stdout, nb, d)
+			RenderDeltaDetail(stdout, st, d)
 			return ExitOK
 		}
 
-		d, err := nb.UpdateDelta(store.UpdateDeltaOptions{
-			ID:         deltaID,
-			Title:      *titleFlag,
-			FromID:     *from,
-			Gain:       *gain,
-			Scope:      *scope,
-			CodeRef:    *codeRef,
-			SetTitle:   visited["title"],
-			SetFromID:  visited["from"],
-			SetGain:    visited["gain"],
-			SetScope:   visited["scope"],
-			SetCodeRef: visited["code"],
+		var msg string
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			if wantProve {
+				d, pErr := st.ProveDelta(store.ProveDeltaOptions{
+					DeltaRef:      deltaRef,
+					Key:           *key,
+					Domain:        *domain,
+					BeatsBaseline: *beats,
+					OurDelta:      *ourDelta,
+					Gain:          *gain,
+					Scope:         *scope,
+					CodeRef:       *codeRef,
+				})
+				if pErr != nil {
+					return false, pErr
+				}
+				keySuffix := ""
+				if d.Key != "" {
+					keySuffix = " / " + d.Key
+				}
+				msg = fmt.Sprintf("◆ 已将 %s%s 升级为全局实证武器 proven [%s]\n  胜过基线: %s", d.ID, keySuffix, d.Domain, d.BeatsBaseline)
+				return true, nil
+			}
+			if *narrow {
+				sc := strings.TrimSpace(*scope)
+				if sc == "" {
+					sc = extraText
+				}
+				d, nErr := st.NarrowDelta(deltaRef, sc)
+				if nErr != nil {
+					return false, nErr
+				}
+				msg = fmt.Sprintf("已将 %s 标记为边界收缩 narrowed: %s", d.ID, d.Scope)
+				return true, nil
+			}
+			if *retire {
+				note := strings.TrimSpace(*reason)
+				if note == "" {
+					note = extraText
+				}
+				d, rErr := st.RetireDelta(deltaRef, note)
+				if rErr != nil {
+					return false, rErr
+				}
+				msg = fmt.Sprintf("已归档正向增量 %s: %s", d.ID, d.Title)
+				return true, nil
+			}
+			if *reopen {
+				d, rErr := st.ReopenDelta(deltaRef)
+				if rErr != nil {
+					return false, rErr
+				}
+				msg = fmt.Sprintf("已恢复正向增量 %s (%s): %s", d.ID, d.Status, d.Title)
+				return true, nil
+			}
+			d, uErr := st.UpdateDelta(store.UpdateDeltaOptions{
+				ID:            deltaRef,
+				Title:         *titleFlag,
+				Domain:        *domain,
+				FromID:        *from,
+				BeatsBaseline: *beats,
+				Gain:          *gain,
+				Scope:         *scope,
+				CodeRef:       *codeRef,
+				SetTitle:      visited["title"],
+				SetDomain:     visited["domain"],
+				SetFromID:     visited["from"],
+				SetBeats:      visited["beats"],
+				SetGain:       visited["gain"],
+				SetScope:      visited["scope"],
+				SetCodeRef:    visited["code"],
+			})
+			if uErr != nil {
+				return false, uErr
+			}
+			msg = fmt.Sprintf("已更新正向增量 %s: %s", d.ID, d.Title)
+			return true, nil
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "错误: %v\n", err)
 			return ExitError
 		}
-		if err := store.Save(path, nb); err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
-		}
-		fmt.Fprintf(stdout, "已更新正向增量 %s: %s\n", d.ID, d.Title)
+		fmt.Fprintln(stdout, msg)
 		if !*quiet {
-			fmt.Fprintln(stdout)
-			RenderOverview(stdout, nb)
+			if g, _ := st.ResolveGoal(gf.goalRef, gf.forceGlobal, "", false); g != nil {
+				fmt.Fprintln(stdout)
+				RenderOverviewWithOptions(stdout, st.ViewForGoal(g), RenderOptions{ForceAlpha: wantProve})
+			}
 		}
 		return ExitOK
 	}
 
-	// Branch 2: Creating a new local delta.
-	if *promote || *retire || *reopen || visited["key"] || visited["domain"] || visited["beats"] {
-		fmt.Fprintln(stderr, "用法: expnote delta <D#> --promote --key ALPHA-XXX --domain <领域> --beats \"打赢的公开强基线\" [--gain ... --scope ... --code ...] | --retire [\"原因\"] | --reopen")
+	// Branch 2: Creating a new delta.
+	if wantProve || *narrow || *retire || *reopen {
+		fmt.Fprintln(stderr, "用法: expnote delta <D#> --prove --domain <领域> --beats \"打赢的公开强基线\" [--gain ... --scope ... --code ...] | --narrow --scope \"...\" | --retire [\"原因\"] | --reopen")
 		return ExitError
 	}
 	title := strings.TrimSpace(strings.Join(pos, " "))
@@ -1040,87 +1497,184 @@ func cmdDelta(filePath string, args []string, stdout, stderr io.Writer) int {
 		title = strings.TrimSpace(*titleFlag)
 	}
 	if title == "" {
-		fmt.Fprintln(stderr, "用法: expnote delta \"小武器/机制名称\" [--from R1] [--gain \"实测收益\"] [--scope \"适用边界\"] [--code \"源码位置\"]")
+		fmt.Fprintln(stderr, "用法: expnote delta \"小武器/机制名称\" [--from R#] [--domain 领域] [--gain \"实测收益\"] [--scope \"适用边界\"] [--code \"源码位置\"]")
 		return ExitError
 	}
-	d, err := nb.AddDelta(store.AddDeltaOptions{
-		Title:   title,
-		FromID:  *from,
-		Gain:    *gain,
-		Scope:   *scope,
-		CodeRef: *codeRef,
+
+	var d *store.Delta
+	var resolvedGoal *store.Goal
+	st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+		goalID := ""
+		if strings.TrimSpace(*from) == "" {
+			g, rErr := st.ResolveGoal(gf.goalRef, gf.forceGlobal, "", false)
+			if rErr != nil {
+				return false, rErr
+			}
+			if g != nil {
+				resolvedGoal = g
+				goalID = g.ID
+			}
+		}
+		var aErr error
+		d, aErr = st.AddDelta(store.AddDeltaOptions{
+			GoalID:  goalID,
+			Title:   title,
+			Domain:  *domain,
+			FromID:  *from,
+			Gain:    *gain,
+			Scope:   *scope,
+			CodeRef: *codeRef,
+		})
+		if aErr != nil {
+			return false, aErr
+		}
+		if resolvedGoal == nil && d.SourceGoalID != "" {
+			resolvedGoal = st.FindGoal(d.SourceGoalID)
+		}
+		return true, nil
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if err := store.Save(path, nb); err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
-	}
-	fmt.Fprintf(stdout, "◈ 已沉淀本仓正向小武器 %s: %s\n", d.ID, d.Title)
-	if !*quiet {
+	fmt.Fprintf(stdout, "◈ 已沉淀正向小武器 %s: %s\n", d.ID, d.Title)
+	if !*quiet && resolvedGoal != nil {
 		fmt.Fprintln(stdout)
-		RenderOverview(stdout, nb)
+		RenderOverview(stdout, st.ViewForGoal(resolvedGoal))
 	}
 	return ExitOK
 }
 
-func cmdShow(filePath string, args []string, stdout, stderr io.Writer) int {
+func cmdShow(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote show <R#|F#|S#|D#>")
+		fmt.Fprintln(stderr, "用法: expnote show <G#|slug|R#|F#|S#|D#|KEY>")
 		return ExitError
 	}
-	_, nb, err := loadNotebook(filePath)
+	_, st, err := loadStoreReadOnly(gf)
 	if err != nil {
 		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	if sc := nb.FindScene(args[0]); sc != nil {
-		RenderSceneDetail(stdout, nb, sc)
+	ref := args[0]
+	if g := st.FindGoal(ref); g != nil {
+		RenderOverviewWithOptions(stdout, st.ViewForGoal(g), RenderOptions{ExpandClosed: true})
 		return ExitOK
 	}
-	if d := nb.FindDelta(args[0]); d != nil {
-		RenderDeltaDetail(stdout, nb, d)
+	if sc := st.FindScene(ref); sc != nil {
+		RenderSceneDetail(stdout, st, sc)
 		return ExitOK
 	}
-	it := nb.FindItem(args[0])
-	if it == nil {
-		fmt.Fprintf(stderr, "错误: 未找到路线、矛盾、场景或增量 %q\n", args[0])
+	if d := st.FindDelta(ref); d != nil {
+		RenderDeltaDetail(stdout, st, d)
+		return ExitOK
+	}
+	if v, it, iErr := st.ViewForItem(ref); iErr == nil {
+		RenderItemDetail(stdout, v, it)
+		return ExitOK
+	}
+	fmt.Fprintf(stderr, "错误: 全局库中未找到目标、路线、矛盾、场景或武器 %q\n", ref)
+	return ExitError
+}
+
+func cmdAlpha(gf globalFlags, args []string, stdout, stderr io.Writer) int {
+	_, st, err := loadStoreReadOnly(gf)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
 		return ExitError
 	}
-	RenderItemDetail(stdout, nb, it)
-	return ExitOK
-}
-
-func cmdAlpha(args []string, stdout, stderr io.Writer) int {
-	filterKey := ""
+	filter := ""
 	if len(args) > 0 {
-		filterKey = args[0]
+		filter = args[0]
 	}
-	deltas := store.LoadProvenDeltas("")
-	RenderAlphaList(stdout, deltas, filterKey)
+	RenderAlphaList(stdout, st, filter)
 	return ExitOK
 }
 
-func loadNotebook(filePath string) (string, *store.Notebook, error) {
-	path, err := store.ResolvePath(filePath, "")
-	if err != nil {
-		return "", nil, err
+func cmdSearch(gf globalFlags, args []string, stdout, stderr io.Writer) int {
+	query := strings.TrimSpace(strings.Join(args, " "))
+	if query == "" {
+		fmt.Fprintln(stderr, "用法: expnote search <关键词>")
+		return ExitError
 	}
-	nb, err := store.Load(path)
+	_, st, err := loadStoreReadOnly(gf)
 	if err != nil {
-		return "", nil, err
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
 	}
-	return path, nb, nil
+	hits := st.Search(query)
+	RenderSearchHits(stdout, query, hits)
+	return ExitOK
 }
 
-func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) int {
+func cmdImport(gf globalFlags, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("import", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	slug := fs.String("slug", "", "导入旧 .expnote.json 时指定的目标别名")
+	dir := fs.String("dir", "", "导入旧 .expnote.json 时绑定的目录（默认取该文件所在目录）")
+	noDir := fs.Bool("no-dir", false, "导入旧 .expnote.json 时不绑定目录")
+	deltasJSON := fs.String("deltas-json", "", "导入外部 JSON 数组格式的 proven_deltas 武器列表")
+
+	ordered := reorderArgs(args,
+		map[string]bool{"no-dir": true, "h": true, "help": true},
+		map[string]bool{"slug": true, "dir": true, "deltas-json": true},
+	)
+	if err := fs.Parse(ordered); err != nil {
+		return ExitError
+	}
+
+	path, err := resolveStorePath(gf)
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+
+	if strings.TrimSpace(*deltasJSON) != "" {
+		var imported, skipped int
+		_, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var iErr error
+			imported, skipped, iErr = st.ImportDeltasJSON(*deltasJSON)
+			return imported > 0, iErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已导入实证武器 %d 条（跳过已存在 %d 条）-> %s\n", imported, skipped, compactHomePath(path))
+		return ExitOK
+	}
+
+	pos := fs.Args()
+	if len(pos) < 1 {
+		fmt.Fprintln(stderr, "用法: expnote import <old/.expnote.json> [--slug name] [--dir path] [--no-dir]\n      expnote import --deltas-json <deltas.json>")
+		return ExitError
+	}
+
+	var res *store.ImportNotebookResult
+	st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+		var iErr error
+		res, iErr = st.ImportLegacyNotebook(pos[0], *slug, *dir, *noDir)
+		return iErr == nil, iErr
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "错误: %v\n", err)
+		return ExitError
+	}
+	fmt.Fprintf(stdout, "已无损导入旧笔记本 -> 目标 %s (路线:%d, 矛盾:%d, 场景:%d, 武器:%d, 决策:%d, 审计:%d, 重映射ID:%d)\n",
+		st.GoalLabel(res.Goal.ID), res.RouteCount, res.FlawCount, res.SceneCount, res.DeltaCount, res.DecisionCnt, res.AuditCount, res.IDRemapCount)
+	if len(res.Goal.Dirs) > 0 {
+		fmt.Fprintf(stdout, "  已绑定目录: %s\n", compactHomePath(res.Goal.Dirs[0]))
+	}
+	return ExitOK
+}
+
+func handleRuleError(err error, v *store.GoalView, stdout, stderr io.Writer) int {
 	var gateErr *store.GateError
 	if errors.As(err, &gateErr) {
 		fmt.Fprintf(stderr, "✗ %s\n", gateErr.Error())
-		fmt.Fprintln(stdout)
-		RenderOverviewWithOptions(stdout, nb, RenderOptions{ForceAlpha: true})
+		if v != nil {
+			fmt.Fprintln(stdout)
+			RenderOverviewWithOptions(stdout, v, RenderOptions{ForceAlpha: true})
+		}
 		return ExitGate
 	}
 	fmt.Fprintf(stderr, "错误: %v\n", err)
@@ -1128,48 +1682,55 @@ func handleRuleError(err error, nb *store.Notebook, stdout, stderr io.Writer) in
 }
 
 func printHelp(w io.Writer) {
-	fmt.Fprint(w, `expnote - 放在实验旁边的科研路线总览笔记本 CLI
+	fmt.Fprint(w, `expnote - 独立全局多目标科研路线总览笔记本 CLI（默认库: ~/.expnote/store.json）
 
-模型: Goal (+ Scenes S#) -> Route(R#) -> Flaw(F#) -> Lesson(死因) + Delta(D# 正向小武器)
+模型: Global Store -> Goal(G#) + Scene(S#) + Delta(D#) -> Route(R#) -> Flaw(F#) -> Lesson
 
-用法:
-  expnote [--file path]                     查看一屏科研路线总览（等价于 status）
-  expnote init "研究总目标"                 在当前目录初始化 .expnote.json
-          [--mode normal|wild] [--max-depth 3] [--max-stall 3] [--max-route-runs 4] [--wild-route-runs 2] [--max-paradigm-routes 3] [--stale-potential 5] [--force]
-  expnote scene ["场景标题或观察"]          记录/查看锚定北极星的具体现象与目标场景 (S1, S2...)
-          [--obs "观察到的现象/现有痛点"] [--expect "期望系统涌现的行为"] [--all]
-  expnote scene <S#> [--title/--obs/--expect] [--emerge --by R# --evidence "..."] [--retire "原因"] [--reopen]
-                                            查看、补充、标记已涌现或归档具体场景
-  expnote delta ["小武器/机制名称"]         记录/查看从本仓探索中拆出的正向小武器 (D1, D2...，哪怕原路线已 abandon)
-          [--from R#] [--gain "实测收益"] [--scope "适用边界"] [--code "源码入口"] [--all]
-  expnote delta <D#> [--title/--from/--gain/--scope/--code] [--promote --key ALPHA-XXX --domain <领域> --beats "打赢的公开强基线"] [--retire "原因"] [--reopen]
-                                            查看、补充、归档，或将打赢公开 SOTA 的本仓小武器一键晋升至公共库 proven_deltas
-  expnote mode [normal|wild]                查看或切换探索模式（wild=癫狂跨学科求新模式，强制 --novelty/--taboo，2 轮 S 档闪电验活）
-  expnote status [--check] [--all]          查看总览（默认折叠已排除/封存基线子树；--all 展开，--check 遇严重告警返回 2）
-  expnote route "技术路线构想"              立一条冲着总目标去的路线 (R1, R2...)
-          [--scenes S1,S2] [--deltas D1,D2] [--novelty "新动力学机制"] [--taboo "踩碎的主流教条"] [--hybrid "R1+R3"]
-          [--breaks "打破的物理不变件"] [--solves "绕开什么旧死结"] [--e2e "如何接回总目标"] [--ceiling "架构天花板自检"]
-          [--tag potential|interesting --why "..."] [--candidate]
+全局标志（可置于任意位置）:
+  -g, --goal <G#|slug>  显式指定目标（否则按当前目录自动匹配）
+  --global              强制以全局视角运行（如在项目目录内记一条未归属灵感）
+  -f, --file <path>     显式指定 store.json 路径（或用 EXPNOTE_HOME / EXPNOTE_FILE）
+
+常用命令:
+  expnote [status] [--all] [--check] [--all-goals]
+                        在绑定目录看本目标一屏总览；在任意未绑定目录看全局多目标指挥台
+  expnote goal [ls] [--all]
+                        列出全部目标与未归属灵感
+  expnote goal add "总目标" [--slug name] [--dir .] [--mode normal|wild] [--use]
+                        新增研究目标（不传 --dir 即纯想法目标）
+  expnote init "总目标" [--slug name] [--no-dir] ...
+                        快捷新增目标并默认绑定当前目录
+  expnote goal use <G#|slug|none>           设置/清除未绑定目录时的默认目标
+  expnote goal bind|unbind <G#|slug> [dir]  为目标增删绑定的代码目录
+  expnote goal archive|pause|reopen <G#|slug>
+  expnote goal edit <G#|slug> [--title "..."] [--slug name]
+
+  expnote scene ["场景或随手灵感"] [--obs "..."] [--expect "..."] [--attach <goal>] [--all]
+                        在项目目录自动挂当前目标；在任意目录直接记入全局未归属灵感！
+  expnote scene <S#> [--attach <goal> | --detach <goal> | --emerge --by R# | --retire | --reopen]
+
+  expnote delta ["小武器名"] [--from R#] [--domain 领域] [--gain "..."] [--scope "..."] [--code "..."] [--proven] [--all]
+                        单轨全局正向武器库，所有目标可直接通过 route --deltas <D#> 复用
+  expnote delta <D#|KEY> [--prove --domain ... --beats "..." --gain "..." --scope "..." --code "..."] [--narrow --scope "..."] [--retire | --reopen]
+  expnote alpha [D#|KEY|领域]               查看所有已实证胜过公开强基线的 proven/narrowed 武器
+
+  expnote route "构想" [--scenes S1] [--deltas D1] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--breaks "..."] [--novelty "..." --taboo "..."] [--candidate]
+  expnote flaw "矛盾" --under <R#|F#>       按全局 ID 自动定位目标，无需切目录
+  expnote log <R#|F#> "结果" --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--sparks R#] [--resolve]
+  expnote tag <R#|F#> <potential|interesting|none> --why "..."
+  expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]    支持跨目标火花！
+  expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [...]
   expnote audit --invariants "..." --bottleneck "..." [--by codex]
-                                            三阶破框审计：从源码/权重抽前几条封闭路线的物理共享不变件与共同痛点
-  expnote flaw "核心矛盾或攻关问题" --under <R#|F#>
-          [--tag potential|interesting --why "..."] [--no-focus]
-                                            在路线或上层矛盾下记录暴露的缺点/补丁攻关 (F1, F2...)
-  expnote log <R#|F#> "做了什么与结果"      记录实验证据（自动附带输出全局总览与预算提示）
-          --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--sparks <目标ID>] [--resolve] [--quiet]
-  expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
-                                            更新高潜力/有趣标记
-  expnote spark <目标ID> --from <来源ID> "说明" [--dismiss]
-                                            挂跨路线灵感火花（不切焦点；--dismiss 标记假火花并熄灯）
-  expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive>
-          [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
-                                            红灯/触顶/深挖/复活时的显式决策（freeze 封存赛马基线与 abandon 均须写 --lesson）
-  expnote show <R#|F#|S#|D#>                查看单条路线、矛盾、具体场景或本仓正向小武器的完整记录与关联历史
-  expnote alpha [delta_key]                 查看公共库 proven_deltas 团队超越公开基线的私有实证增量与源码入口
+  expnote mode [normal|wild]
+
+  expnote show <G#|slug|R#|F#|S#|D#|KEY>    全局直查任意对象详情
+  expnote search <关键词>                   跨全部目标搜路线、教训、场景与武器
+  expnote import <old/.expnote.json> [--slug name] [--dir path]
+  expnote import --deltas-json <deltas.json>
 
 退出码:
   0  正常
   1  参数或读写错误
-  2  触发轻门禁（补丁链过深 / 连续无进展待表态 / 红灯期换路线未写 --solves）
+  2  触发轻门禁（补丁链过深 / 连续无进展 / 触顶 / 三阶破框 / WILD 防乐高）
 `)
 }

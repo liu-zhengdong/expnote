@@ -3,8 +3,9 @@ package store
 import "time"
 
 const (
-	CurrentVersion           = 2
-	DefaultFileName          = ".expnote.json"
+	CurrentVersion           = 3
+	DefaultDirName           = ".expnote"
+	DefaultStoreFileName     = "store.json"
 	DefaultMaxDepth          = 3
 	DefaultMaxStall          = 3
 	DefaultMaxRouteRuns      = 4
@@ -16,9 +17,16 @@ const (
 	MaxReviveBudget          = 2
 )
 
+// Goal statuses.
+const (
+	GoalActive   = "active"
+	GoalPaused   = "paused"
+	GoalArchived = "archived"
+)
+
 // Item kinds.
 const (
-	KindRoute = "route" // End-to-end or candidate technical route toward the Goal (R1, R2...)
+	KindRoute = "route" // End-to-end or candidate technical route toward a Goal (R1, R2...)
 	KindFlaw  = "flaw"  // Exposed flaw / bottleneck / sub-problem under a Route or parent Flaw (F1, F2...)
 )
 
@@ -53,37 +61,39 @@ const (
 	CostL = "L" // Heavy / long-running / formal frozen evaluation
 )
 
-// Notebook exploration modes.
+// Exploration modes.
 const (
 	ModeNormal = "normal" // Standard disciplined showdown & SOTA verification
 	ModeWild   = "wild"   // Cross-disciplinary wild ideation: novelty + taboo gate, 2-run S-tier vital signs
 )
 
-// Research phases inferred objectively from notebook state.
+// Research phases inferred objectively from goal state.
 const (
 	PhaseExplore     = "0->1 找范式期"
 	PhaseWild        = "癫狂求新期 (WILD)"
 	PhaseExploit     = "1->10 突破放大期"
 	PhaseReviewStall = "撞墙复审期"
 )
-// Spark statuses (cross-route insight links).
+
+// Spark statuses (cross-route / cross-goal insight links).
 const (
-	SparkOpen      = "open"      // Unverified cross-route insight
+	SparkOpen      = "open"      // Unverified insight
 	SparkVerified  = "verified"  // Confirmed to break the target's prior deadlock
 	SparkDisproved = "disproved" // Tested and disproved; dimmed and blocked from re-revive
 )
 
-// Scene statuses (concrete observed phenomena / target behavioral scenes anchoring the Goal).
+// Scene statuses (concrete observed phenomena / target behavioral scenes / unassigned inspirations).
 const (
 	SceneOpen    = "open"    // Recorded concrete scene not yet proven to emerge
 	SceneEmerged = "emerged" // Verified in actual runs to emerge (with route/run evidence)
 	SceneRetired = "retired" // Retired / archived from active focus
 )
 
-// Delta statuses (project-local reusable positive mechanisms / building blocks).
+// Delta statuses (unified single-track positive mechanisms & beats-SOTA proven increments).
 const (
-	DeltaActive   = "active"   // Valid positive mechanism discovered in this project, ready for reuse
-	DeltaPromoted = "promoted" // Promoted to shared commons DB proven_deltas (beats public SOTA)
+	DeltaActive   = "active"   // Valid positive mechanism discovered in exploration, ready for cross-goal reuse
+	DeltaProven   = "proven"   // Beats public strong baseline under controlled experiments (high-purity bar)
+	DeltaNarrowed = "narrowed" // Previously proven, with valid scope narrowed under stricter tests
 	DeltaRetired  = "retired"  // Superseded or disproved under stricter tests
 )
 
@@ -106,31 +116,50 @@ type Config struct {
 	StalePotential    int `json:"stale_potential"`
 }
 
-type Notebook struct {
-	Version       int             `json:"version"`
-	Goal          string          `json:"goal"`
+// Store is the single unified global expnote repository (`~/.expnote/store.json`).
+// Goals, Scenes, Deltas, and Items (Routes/Flaws) are all first-class objects with
+// globally unique IDs (G#, S#, D#, R#, F#) so any directory or session can reference
+// and reuse across goals without friction.
+type Store struct {
+	Version    int       `json:"version"`
+	NextGSeq   int       `json:"next_g_seq"`
+	NextRSeq   int       `json:"next_r_seq"`
+	NextFSeq   int       `json:"next_f_seq"`
+	NextSSeq   int       `json:"next_s_seq"`
+	NextDSeq   int       `json:"next_d_seq"`
+	ActiveGoal string    `json:"active_goal,omitempty"` // Optional default goal ID when cwd is unbound
+	Goals      []*Goal   `json:"goals"`
+	Scenes     []*Scene  `json:"scenes,omitempty"`
+	Deltas     []*Delta  `json:"deltas,omitempty"`
+	Items      []*Item   `json:"items"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Goal represents a research North Star objective. It can bind 0..N local directories
+// (0 dirs = pure ideation goal; 1+ dirs = auto-resolved when running expnote inside them).
+type Goal struct {
+	ID            string          `json:"id"` // G1, G2...
+	Slug          string          `json:"slug"`
+	Title         string          `json:"title"`
+	Dirs          []string        `json:"dirs,omitempty"`
 	Mode          string          `json:"mode,omitempty"`
+	Status        string          `json:"status"` // "active" | "paused" | "archived"
 	Config        Config          `json:"config"`
 	FocusID       string          `json:"focus_id,omitempty"`
 	TotalRuns     int             `json:"total_runs"`
 	LastGoalMove  int             `json:"last_goal_move"`
-	NextRSeq      int             `json:"next_r_seq"`
-	NextFSeq      int             `json:"next_f_seq"`
-	NextSSeq      int             `json:"next_s_seq,omitempty"`
-	NextDSeq      int             `json:"next_d_seq,omitempty"`
-	Scenes        []*Scene        `json:"scenes,omitempty"`
-	Deltas        []*Delta        `json:"deltas,omitempty"`
-	Items         []*Item         `json:"items"`
 	Decisions     []*Decision     `json:"decisions,omitempty"`
 	PremiseAudits []*PremiseAudit `json:"premise_audits,omitempty"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
-// Scene records a concrete real-world phenomenon or target emergent behavior
-// that grounds the abstract North Star Goal.
+// Scene records a concrete real-world phenomenon, target emergent behavior, or stray
+// research inspiration. GoalIDs can be empty (unassigned global inspiration), single, or multiple.
 type Scene struct {
 	ID         string    `json:"id"`                    // S1, S2...
+	GoalIDs    []string  `json:"goal_ids,omitempty"`    // Empty => unassigned global scene/inspiration
 	Title      string    `json:"title"`                 // Short scene title / core phenomenon
 	Observed   string    `json:"observed,omitempty"`    // Observed reality / human vs current-model gap
 	Expected   string    `json:"expected,omitempty"`    // Target emergent behavior expected from our system
@@ -141,26 +170,29 @@ type Scene struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// Delta records a project-local reusable positive mechanism or building block
-// extracted from a route/experiment (even if the source route itself was abandoned
-// or frozen). Mature deltas that beat a public strong baseline can be promoted to
-// the shared commons DB `proven_deltas`.
+// Delta is a unified global positive mechanism / reusable building block.
+// It lives on a single track: active -> proven (beats public strong baseline) -> narrowed | retired.
 type Delta struct {
-	ID          string    `json:"id"`                     // D1, D2...
-	Title       string    `json:"title"`                  // Short mechanism / weapon name
-	FromID      string    `json:"from_id,omitempty"`      // Source route/flaw ID (e.g. R1, F3)
-	Gain        string    `json:"gain,omitempty"`         // Observed empirical benefit / why it is strong
-	Scope       string    `json:"scope,omitempty"`        // Honest applicability scope / caveats
-	CodeRef     string    `json:"code_ref,omitempty"`     // Source code / file / commit entry point
-	Status      string    `json:"status"`                 // "active" | "promoted" | "retired"
-	PromotedKey string    `json:"promoted_key,omitempty"` // delta_key in shared commons DB proven_deltas
-	RetireNote  string    `json:"retire_note,omitempty"`  // Reason for retiring
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID            string    `json:"id"`                       // D1, D2...
+	Key           string    `json:"key,omitempty"`            // Optional stable key (e.g. ALPHA-BETA2-2DROT)
+	Title         string    `json:"title"`                    // Short mechanism / weapon name
+	Domain        string    `json:"domain,omitempty"`         // Domain tag (e.g. streaming-memory)
+	SourceGoalID  string    `json:"source_goal_id,omitempty"` // Originating Goal ID (G#) if any
+	SourceProject string    `json:"source_project,omitempty"` // Optional external/historical project name
+	FromID        string    `json:"from_id,omitempty"`        // Source route/flaw ID (R#/F#) if any
+	BeatsBaseline string    `json:"beats_baseline,omitempty"` // Public strong baseline beaten (required for proven)
+	Gain          string    `json:"gain,omitempty"`           // Observed empirical benefit / why it is strong
+	Scope         string    `json:"scope,omitempty"`          // Honest applicability scope / caveats
+	CodeRef       string    `json:"code_ref,omitempty"`       // Source code / file / commit entry point
+	Status        string    `json:"status"`                   // "active" | "proven" | "narrowed" | "retired"
+	VerifiedIn    []string  `json:"verified_in,omitempty"`    // Historical/external projects where verified
+	RetireNote    string    `json:"retire_note,omitempty"`    // Reason for retiring
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // PremiseAudit records the physical code/weight invariants shared across consecutive
-// closed routes (typically extracted by the Skeptic from actual source code/checkpoints).
+// closed routes of a Goal.
 type PremiseAudit struct {
 	Seq              int       `json:"seq"`
 	Routes           []string  `json:"routes"`
@@ -172,20 +204,21 @@ type PremiseAudit struct {
 
 type Item struct {
 	ID             string    `json:"id"`
+	GoalID         string    `json:"goal_id"`
 	Kind           string    `json:"kind"` // "route" | "flaw"
 	Title          string    `json:"title"`
 	ParentID       string    `json:"parent_id,omitempty"`  // Empty for Route; R# or F# for Flaw
 	OriginID       string    `json:"origin_id,omitempty"`  // Runtime-captured FocusID when created
 	Solves         string    `json:"solves,omitempty"`     // For Route: which prior flaw/dead-end this route avoids
 	EndToEnd       string    `json:"end_to_end,omitempty"` // For Route: how it connects back to the Goal (empty => prototype/incomplete)
-	Ceiling        string    `json:"ceiling,omitempty"`    // For Route: architectural ceiling check (what happens even at 100% polish)
-	Breaks         string    `json:"breaks,omitempty"`     // For paradigm-shift Route: which shared physical invariant from PremiseAudit it breaks
-	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented beyond existing blocks
+	Ceiling        string    `json:"ceiling,omitempty"`    // For Route: architectural ceiling check
+	Breaks         string    `json:"breaks,omitempty"`     // For paradigm-shift Route: shared physical invariant broken
+	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented
 	Taboo          string    `json:"taboo,omitempty"`      // For wild Route: mainstream dogma intentionally broken
 	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
-	Scenes         []string  `json:"scenes,omitempty"`      // Optional: concrete Scene IDs (S1, S2...) this route targets
-	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: local Delta IDs (D1, D2...) reused by this route
-	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze: root-cause lesson or baseline/specimen verdict
+	Scenes         []string  `json:"scenes,omitempty"`     // Optional: Scene IDs (S1, S2...) this route targets
+	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
+	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze
 	Status         string    `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
 	TagWhy         string    `json:"tag_why,omitempty"`

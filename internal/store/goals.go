@@ -457,6 +457,181 @@ func (st *Store) UpdateGoal(goalRef, newTitle, newSlug string, setTitle, setSlug
 	return g, nil
 }
 
+type MergeGoalOptions struct {
+	FreezeLive bool // Freeze active/paused/candidate routes from source goal as historical baselines
+	TagOrigin  bool // Prefix top-level route titles from source goal with [<src.Slug>] if absent
+}
+
+type MergeGoalResult struct {
+	SourceID      string
+	SourceSlug    string
+	Target        *Goal
+	MovedRoutes   int
+	MovedFlaws    int
+	FrozenRoutes  int
+	MovedScenes   int
+	MovedDeltas   int
+	MergedDirs    int
+	MovedDecision int
+	MovedAudits   int
+}
+
+// MergeGoal merges all routes, flaws, scenes, deltas, dirs, decisions, and premise audits
+// from srcRef into dstRef, then removes the emptied source goal.
+func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*MergeGoalResult, error) {
+	src := st.FindGoal(srcRef)
+	if src == nil {
+		return nil, fmt.Errorf("未找到源目标 %q", srcRef)
+	}
+	dst := st.FindGoal(dstRef)
+	if dst == nil {
+		return nil, fmt.Errorf("未找到主目标 %q", dstRef)
+	}
+	if src.ID == dst.ID {
+		return nil, fmt.Errorf("源目标与主目标不能是同一个 (%s)", src.ID)
+	}
+
+	now := time.Now().UTC()
+	res := &MergeGoalResult{
+		SourceID:   src.ID,
+		SourceSlug: src.Slug,
+		Target:     dst,
+	}
+
+	prefix := ""
+	if opts.TagOrigin && src.Slug != "" {
+		prefix = fmt.Sprintf("[%s] ", src.Slug)
+	}
+
+	// 1. Move all Items (routes & flaws) from src to dst.
+	for _, it := range st.Items {
+		if it.GoalID != src.ID {
+			continue
+		}
+		it.GoalID = dst.ID
+		if it.Kind == KindRoute {
+			res.MovedRoutes++
+			if prefix != "" && !strings.HasPrefix(strings.ToLower(it.Title), strings.ToLower(prefix)) {
+				it.Title = prefix + it.Title
+			}
+			if opts.FreezeLive && (it.Status == StatusActive || it.Status == StatusPaused || it.Status == StatusCandidate) {
+				it.Status = StatusBaseline
+				it.Probation = false
+				it.ReviewRequired = false
+				it.ReviewReason = ""
+				it.ApprovedBudget = 0
+				it.StopIf = ""
+				if strings.TrimSpace(it.Lesson) == "" {
+					it.Lesson = fmt.Sprintf("由历史目标 %s(%s) 合并收口为阶段对照基线", src.ID, src.Slug)
+				}
+				res.FrozenRoutes++
+			}
+		} else {
+			res.MovedFlaws++
+			if opts.FreezeLive && it.Status != StatusAbandoned && it.Status != StatusResolved {
+				it.Status = StatusPaused
+				it.ReviewRequired = false
+				it.ReviewReason = ""
+				it.ApprovedBudget = 0
+				it.StopIf = ""
+			}
+		}
+		it.UpdatedAt = now
+	}
+
+	// 2. Re-link Scenes pointing to src -> dst (deduplicated).
+	for _, sc := range st.Scenes {
+		if !containsID(sc.GoalIDs, src.ID) {
+			continue
+		}
+		var next []string
+		for _, gid := range sc.GoalIDs {
+			if strings.EqualFold(gid, src.ID) {
+				if !containsID(next, dst.ID) {
+					next = append(next, dst.ID)
+				}
+				continue
+			}
+			if !containsID(next, gid) {
+				next = append(next, gid)
+			}
+		}
+		sc.GoalIDs = next
+		sc.UpdatedAt = now
+		res.MovedScenes++
+	}
+
+	// 3. Re-link Deltas originated from src -> dst.
+	for _, d := range st.Deltas {
+		if strings.EqualFold(d.SourceGoalID, src.ID) {
+			d.SourceGoalID = dst.ID
+			d.UpdatedAt = now
+			res.MovedDeltas++
+		}
+	}
+
+	// 4. Merge bound directories (deduplicated).
+	for _, dir := range src.Dirs {
+		exists := false
+		for _, existing := range dst.Dirs {
+			if existing == dir {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			dst.Dirs = append(dst.Dirs, dir)
+			res.MergedDirs++
+		}
+	}
+
+	// 5. Append Decisions and PremiseAudits with re-indexed Seq.
+	for _, dec := range src.Decisions {
+		cp := *dec
+		cp.Seq = len(dst.Decisions) + 1
+		dst.Decisions = append(dst.Decisions, &cp)
+		res.MovedDecision++
+	}
+	for _, a := range src.PremiseAudits {
+		cp := *a
+		cp.Seq = len(dst.PremiseAudits) + 1
+		dst.PremiseAudits = append(dst.PremiseAudits, &cp)
+		res.MovedAudits++
+	}
+
+	// 6. Merge run counters cleanly without triggering bogus GOAL_DRIFT on a freshly consolidated goal.
+	dstHadRuns := dst.TotalRuns > 0
+	dst.TotalRuns += src.TotalRuns
+	if !dstHadRuns && opts.FreezeLive {
+		dst.LastGoalMove = dst.TotalRuns
+	} else {
+		dst.LastGoalMove += src.LastGoalMove
+	}
+	if !opts.FreezeLive && dst.FocusID == "" && src.FocusID != "" {
+		dst.FocusID = src.FocusID
+	}
+	if !src.CreatedAt.IsZero() && (dst.CreatedAt.IsZero() || src.CreatedAt.Before(dst.CreatedAt)) {
+		dst.CreatedAt = src.CreatedAt
+	}
+	dst.UpdatedAt = now
+
+	if st.ActiveGoal == src.ID {
+		st.ActiveGoal = dst.ID
+	}
+
+	// 7. Remove emptied source goal from store.
+	var remaining []*Goal
+	for _, g := range st.Goals {
+		if g.ID == src.ID {
+			continue
+		}
+		remaining = append(remaining, g)
+	}
+	st.Goals = remaining
+	st.UpdatedAt = now
+	return res, nil
+}
+
 // SearchHit represents one cross-goal match returned by Store.Search.
 type SearchHit struct {
 	Kind    string // "goal" | "route" | "flaw" | "scene" | "delta"

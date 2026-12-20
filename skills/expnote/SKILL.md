@@ -77,6 +77,7 @@ expnote goal add "总目标" [--slug name] [--dir .] [--mode normal|wild] [--use
 expnote init "总目标" [--slug name] [--no-dir] ...   # 快捷建目标并默认绑定当前目录
 expnote goal use <G#|slug|none>           # 设置/清除未绑定目录时的默认目标
 expnote goal bind|unbind <G#|slug> [dir]  # 为目标增删绑定代码目录
+expnote goal merge <源> --into <主> [--freeze-live]  # 合并同类目标及其路线、教训与目录
 expnote goal archive|pause|reopen <G#|slug>
 expnote goal edit <G#|slug> [--title "..."] [--slug name]
 

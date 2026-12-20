@@ -479,6 +479,47 @@ func cmdGoal(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "已更新目标 %s: %s\n", st.GoalLabel(g.ID), g.Title)
 		return ExitOK
 
+	case "merge":
+		fs := flag.NewFlagSet("goal merge", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		into := fs.String("into", "", "合并进入的主目标 (G#|slug)")
+		freezeLive := fs.Bool("freeze-live", false, "将源目标下未关闭路线温和封存为历史对照基线，避免阻塞主目标")
+		noTagOrigin := fs.Bool("no-tag-origin", false, "不给来自源目标的路线标题自动添加 [<slug>] 来源前缀")
+		ordered := reorderArgs(rest,
+			map[string]bool{"freeze-live": true, "no-tag-origin": true, "h": true, "help": true},
+			map[string]bool{"into": true},
+		)
+		if err := fs.Parse(ordered); err != nil {
+			return ExitError
+		}
+		pos := fs.Args()
+		if len(pos) < 1 || strings.TrimSpace(*into) == "" {
+			fmt.Fprintln(stderr, "用法: expnote goal merge <源G#|slug> --into <主G#|slug> [--freeze-live] [--no-tag-origin]")
+			return ExitError
+		}
+		path, err := resolveStorePath(gf)
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		var res *store.MergeGoalResult
+		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			var mErr error
+			res, mErr = st.MergeGoal(pos[0], *into, store.MergeGoalOptions{
+				FreezeLive: *freezeLive,
+				TagOrigin:  !*noTagOrigin,
+			})
+			return mErr == nil, mErr
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "错误: %v\n", err)
+			return ExitError
+		}
+		fmt.Fprintf(stdout, "已将目标 %s·%s 合并至 %s (迁移路线:%d, 封存历史活跃:%d, 矛盾:%d, 场景:%d, 武器:%d, 绑定目录:+%d)\n",
+			res.SourceID, res.SourceSlug, st.GoalLabel(res.Target.ID),
+			res.MovedRoutes, res.FrozenRoutes, res.MovedFlaws, res.MovedScenes, res.MovedDeltas, res.MergedDirs)
+		return ExitOK
+
 	default:
 		if strings.HasPrefix(sub, "-") {
 			fs := flag.NewFlagSet("goal", flag.ContinueOnError)
@@ -1702,6 +1743,7 @@ func printHelp(w io.Writer) {
                         快捷新增目标并默认绑定当前目录
   expnote goal use <G#|slug|none>           设置/清除未绑定目录时的默认目标
   expnote goal bind|unbind <G#|slug> [dir]  为目标增删绑定的代码目录
+  expnote goal merge <源> --into <主> [--freeze-live]  合并同类目标及其历史路线、教训与目录
   expnote goal archive|pause|reopen <G#|slug>
   expnote goal edit <G#|slug> [--title "..."] [--slug name]
 

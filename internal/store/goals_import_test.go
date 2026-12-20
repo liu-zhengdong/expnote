@@ -152,3 +152,49 @@ func TestImportLegacyNotebooksAndDeltasJSON(t *testing.T) {
 		t.Fatalf("expected Search to find ALPHA-TEST delta, got %+v", hits)
 	}
 }
+
+func TestMergeGoalConsolidatesRoutesDirsScenesDeltasAndFreezesLive(t *testing.T) {
+	tmp := t.TempDir()
+	dirSrc := filepath.Join(tmp, "old-proj")
+	dirDst := filepath.Join(tmp, "live-mind")
+	_ = os.MkdirAll(dirSrc, 0o755)
+	_ = os.MkdirAll(dirDst, 0o755)
+
+	st := NewStore()
+	src, _ := st.AddGoal(AddGoalOptions{Title: "旧目标", Slug: "old-proj", Dirs: []string{dirSrc}})
+	dst, _ := st.AddGoal(AddGoalOptions{Title: "统一北极星", Slug: "live-mind", Dirs: []string{dirDst}})
+
+	vSrc := st.ViewForGoal(src)
+	r1, _ := vSrc.AddRoute(AddRouteOptions{Title: "活跃旧路线", EndToEnd: "e2e"})
+	r1.ReviewRequired = true
+	r1.ReviewReason = "旧告警"
+	sc, _ := st.AddScene(AddSceneOptions{GoalIDs: []string{src.ID}, Title: "场景1"})
+	d1, _ := st.AddDelta(AddDeltaOptions{GoalID: src.ID, FromID: r1.ID, Title: "小武器1"})
+
+	res, err := st.MergeGoal("old-proj", "live-mind", MergeGoalOptions{FreezeLive: true, TagOrigin: true})
+	if err != nil {
+		t.Fatalf("MergeGoal failed: %v", err)
+	}
+	if res.MovedRoutes != 1 || res.FrozenRoutes != 1 || res.MergedDirs != 1 || res.MovedScenes != 1 || res.MovedDeltas != 1 {
+		t.Fatalf("unexpected merge summary: %+v", res)
+	}
+	if st.FindGoal("old-proj") != nil {
+		t.Fatalf("expected source goal removed after merge")
+	}
+	if r1.GoalID != dst.ID || r1.Status != StatusBaseline || r1.ReviewRequired {
+		t.Fatalf("expected R1 moved to dst and cleanly frozen, got %+v", r1)
+	}
+	if r1.Title != "[old-proj] 活跃旧路线" {
+		t.Fatalf("expected origin prefix on route title, got %q", r1.Title)
+	}
+	if len(sc.GoalIDs) != 1 || sc.GoalIDs[0] != dst.ID {
+		t.Fatalf("expected scene re-linked to dst, got %v", sc.GoalIDs)
+	}
+	if d1.SourceGoalID != dst.ID {
+		t.Fatalf("expected delta re-linked to dst, got %s", d1.SourceGoalID)
+	}
+	if got := st.FindGoalByDir(dirSrc); got == nil || got.ID != dst.ID {
+		t.Fatalf("expected old project dir to auto-resolve to merged dst goal, got %v", got)
+	}
+}
+

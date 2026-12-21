@@ -20,7 +20,8 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
   - `narrowed` / `retired`：在跨目标更严苛考场发现边界收缩时 `expnote delta D# --narrow --scope "..."`，失效或被替代时 `--retire "原因"`。
   - `expnote alpha [D#|KEY]` 随时查阅所有 `proven/narrowed` 实证武器与跨目标验证记录。
 - **Route (`R#`)、Baseline (`⛨ R#`)、Flaw (`F#`) 与 Lesson**：
-  - 所有 `R#` / `F#` 全局 ID 唯一：在**任意目录/会话**下执行 `flaw --under R#`、`log R#`、`tag`、`spark`、`decide`、`show` 均自动定位所属目标，无需切目录或传 `-g`。
+  - 所有 `R#` / `F#` 全局 ID 唯一：在**任意目录/会话**下执行 `claim`、`unclaim`、`flaw --under R#`、`log R#`、`tag`、`spark`、`decide`、`show` 均自动定位所属目标，无需切目录或传 `-g`。
+  - 总览默认将 **`[IN FLIGHT]`（并行推进中）** 与 **`[IDEA POOL]`（待验点子池）** 置顶，历史已封存标本/基线与死路教训默认精简展示摘要（`--all` 或 `show R#` 看完整原文）。
   - `abandon` 必填 `--lesson` 死因教训永久留在 `[EXCLUDED ROUTES & LESSONS]`；`freeze` 封存为 `[BASELINES]` 赛马对照基线。
 
 ## 2. 每轮标准节奏
@@ -49,14 +50,18 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
      3. 跨范式赛马只锁外边界（同一原始数据流 + 同等总参数/算力上限 + 同一端到端评估），允许抛弃旧权重与旧接口从零构建；
      4. 破框首轮优先用「痛点撬动尺」检验是否撬动共同痛点，不要求首轮全套综合分碾压满级旧基线。
 
-## 3. 癫狂跨学科探索模式（`expnote mode wild`）
+## 3. 癫狂跨学科探索模式（`expnote mode wild`）与多话题并发协作
 
 当研究陷入「成熟积木乐高拼装」而需要从 `-1 -> 0` 孵化真正原创的神经/物理新物种时，执行 `expnote [-g slug] mode wild` 切入癫狂求新模式（随时可 `expnote mode normal` 切回严审打榜）：
 
-1. **反平庸乐高硬门禁**：立活跃新物种强制填写 `--novelty`（剥掉现成模块名后真正新造了什么数学/物理计算动力学）与 `--taboo`（故意踩碎的主流教条），可选 `--hybrid "R1+R3"` 标明跨物种暴力杂交来源。
+1. **反平庸乐高硬门禁（覆盖活跃路线与点子池）**：立活跃新物种或往点子池投喂想法（`expnote idea` / `route --candidate`）均强制填写 `--novelty`（剥掉现成模块名后真正新造了什么数学/物理计算动力学）与 `--taboo`（故意踩碎的主流教条），可选 `--hybrid "R1+R3"` 标明跨物种暴力杂交来源。
 2. **2 轮 S 档闪电验「3 条生命体征」（允许暂输 SOTA）**：单物种配额压至 `2` 轮 S 档，只验：①真活了（不 NaN/不坍缩/loss 真在学）②有反常识奇异信号 ③非换皮乐高。
-3. **奇异标本库与跨学科挑衅**：`2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬`）供跨物种杂交；没活或换皮立刻 `abandon` 速杀；总览自动轮换 12 门跨学科放飞挑衅。
-4. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
+3. **奇异标本库与随机跨学科挑衅**：`2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬`）供跨物种杂交；没活或换皮立刻 `abandon` 速杀；总览无状态随机抽取 12 门跨学科放飞挑衅，避免并发发散会话撞到同一学科视角。
+4. **多话题并发分工（发散池 × 原子认领 × 互不连坐）**：
+   - **发散会话**：看 `expnote` 现状（`[IN FLIGHT]`、`[IDEA POOL]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
+   - **实验会话**：先 `expnote claim <R#> --by <名> [--note "S档验活"]` 原子认领再写代码跑实验——在 `flock` 内防撞车，若刚被别的会话领走返回退出码 `2`（`ALREADY_CLAIMED`），换领其他点子或确认对方已停后 `--force` 接管；放弃可 `unclaim`（0 轮自动退回点子池）；`freeze` / `abandon` 自动释放认领。
+   - **独立审校与互不连坐**：单条路线的触顶/连败/深度红灯仅拦自身支线，不连坐拦截其他并发路线或新点子；非认领人（如冷面证伪官）执行 `log` 不被硬拦，仅提示当前认领人。所有写入命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR`。
+5. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
 
 ## 4. 跨路线 / 跨目标火花与防假火花复活
 
@@ -90,15 +95,18 @@ expnote delta ["小武器名"] [--from R#] [--domain 领域] [--gain "..."] [--s
 expnote delta <D#|KEY> [--prove --domain ... --beats "..." --gain "..." --scope "..." --code "..." --key ALPHA-XXX] [--narrow --scope "..."] [--retire | --reopen]
 expnote alpha [D#|KEY|领域]               # 查看所有 proven/narrowed 跨目标实证武器与源码入口
 
-# 路线、矛盾、实验与决策（按全局 ID 自动定位目标，无需切目录）
-expnote [-g slug] route "构想" [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--tag potential|interesting --why "..."] [--candidate]
+# 多话题并发点子池、认领与路线/实验/决策（按全局 ID 自动定位目标，无需切目录）
+expnote [-g slug] idea "构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--scenes S1] [--deltas D1] [--tag potential|interesting --why "..."] [--by 名称]
+expnote claim <R#|F#> --by <名称> [--note "验证目标"] [--breaks "..."] [--force]
+expnote unclaim <R#|F#> [--by <名称>] [--force]
+expnote [-g slug] route "构想" [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--tag potential|interesting --why "..."] [--by 名称] [--candidate]
 expnote [-g slug] mode [normal|wild]
 expnote [-g slug] audit --invariants "..." --bottleneck "..." [--by codex]
-expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--no-focus]
-expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--scenes S1] [--emerges S1] [--sparks R#] [--resolve] [--quiet]
+expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--by 名称] [--no-focus]
+expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--by 名称] [--scenes S1] [--emerges S1] [--sparks R#] [--resolve] [--quiet]
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]
-expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."]
+expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."] [--by 名称]
 
 # 跨目标详情、搜索与旧数据迁移
 expnote show <G#|slug|R#|F#|S#|D#|KEY>
@@ -109,6 +117,6 @@ expnote import --deltas-json <deltas.json>
 
 ## 6. 协作约定
 
-- 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁。
-- 数据全部集中存储在 `~/.expnote/store.json`（内置 `flock` 排他锁 + 原子替换，多 Agent 并行推进不同目标安全无冲突），不再污染任何代码仓库目录。
+- 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁（含并发认领冲突 `ALREADY_CLAIMED`）。
+- 数据全部集中存储在 `~/.expnote/store.json`（内置 `flock` 排他锁 + 原子替换，支持多 Agent 跨目标与同目标多话题并发安全读写），不再污染任何代码仓库目录。可通过环境变量 `EXPNOTE_ACTOR` 自动填充 `--by`。
 - **双 Agent 科研分工边界（防越修越细）**：将「架构跃迁（Architect）」与「冷面证伪（Skeptic）」解耦——审校方专注复算真假、抓反例与打一刀杀手测试并输出根因尸检，不顺手牵引多轮局部细化微调；统筹/架构方拿到尸检后在单路线 `4` 轮配额内直接做大颗粒度结构跃迁或 `freeze/abandon` 换范式，不顺着审计细项抠小数点。

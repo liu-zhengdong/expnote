@@ -516,6 +516,9 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 			}
 			if opts.FreezeLive && (it.Status == StatusActive || it.Status == StatusPaused || it.Status == StatusCandidate) {
 				it.Status = StatusBaseline
+				it.Owner = ""
+				it.ClaimedAt = nil
+				it.ClaimNote = ""
 				it.Probation = false
 				it.ReviewRequired = false
 				it.ReviewReason = ""
@@ -530,6 +533,9 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 			res.MovedFlaws++
 			if opts.FreezeLive && it.Status != StatusAbandoned && it.Status != StatusResolved {
 				it.Status = StatusPaused
+				it.Owner = ""
+				it.ClaimedAt = nil
+				it.ClaimNote = ""
 				it.ReviewRequired = false
 				it.ReviewReason = ""
 				it.ApprovedBudget = 0

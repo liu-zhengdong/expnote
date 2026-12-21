@@ -219,7 +219,11 @@ type Item struct {
 	Scenes         []string  `json:"scenes,omitempty"`     // Optional: Scene IDs (S1, S2...) this route targets
 	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
 	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze
-	Status         string    `json:"status"`
+	ProposedBy     string     `json:"proposed_by,omitempty"` // Optional actor who proposed this route/flaw
+	Owner          string     `json:"owner,omitempty"`       // Active claimant/owner running this route/flaw
+	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`  // Timestamp when Owner claimed this item
+	ClaimNote      string     `json:"claim_note,omitempty"`  // Optional short note for the active claim
+	Status         string     `json:"status"`
 	Tag            string    `json:"tag,omitempty"`
 	TagWhy         string    `json:"tag_why,omitempty"`
 	Runs           []Run     `json:"runs,omitempty"`
@@ -247,6 +251,7 @@ type Spark struct {
 
 type Run struct {
 	Seq       int       `json:"seq"`
+	By        string    `json:"by,omitempty"`
 	Summary   string    `json:"summary"`
 	Effect    string    `json:"effect"`
 	Cost      string    `json:"cost,omitempty"` // "S" | "M" | "L" (empty treated as "S")
@@ -258,6 +263,7 @@ type Run struct {
 
 type Decision struct {
 	Seq       int       `json:"seq"`
+	By        string    `json:"by,omitempty"`
 	ItemID    string    `json:"item_id"`
 	Action    string    `json:"action"`
 	TargetID  string    `json:"target_id,omitempty"`

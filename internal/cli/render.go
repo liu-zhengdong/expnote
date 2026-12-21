@@ -49,12 +49,15 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 	} else {
 		for _, g := range goals {
 			v := st.ViewForGoal(g)
-			liveRoutes, closedRoutes := 0, 0
+			inFlightRoutes, ideaRoutes, closedRoutes := 0, 0, 0
 			for _, r := range v.Routes() {
-				if r.Status == store.StatusAbandoned || r.Status == store.StatusBaseline {
+				switch r.Status {
+				case store.StatusAbandoned, store.StatusBaseline:
 					closedRoutes++
-				} else {
-					liveRoutes++
+				case store.StatusCandidate:
+					ideaRoutes++
+				default:
+					inFlightRoutes++
 				}
 			}
 			var meta []string
@@ -65,7 +68,11 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 				meta = append(meta, "WILD")
 			}
 			meta = append(meta, v.ResearchPhase())
-			meta = append(meta, fmt.Sprintf("路线:%d活/%d闭", liveRoutes, closedRoutes))
+			if ideaRoutes > 0 {
+				meta = append(meta, fmt.Sprintf("路线:%d在跑/%d点子/%d闭", inFlightRoutes, ideaRoutes, closedRoutes))
+			} else {
+				meta = append(meta, fmt.Sprintf("路线:%d活/%d闭", inFlightRoutes, closedRoutes))
+			}
 			meta = append(meta, fmt.Sprintf("投入:%s", v.GoalCostCounts().String()))
 			if v.HasSevereAlert() {
 				meta = append(meta, "!有告警")
@@ -159,8 +166,28 @@ func RenderOverview(w io.Writer, v *store.GoalView) {
 }
 
 // RenderOverviewWithOptions writes the single-goal overview with explicit display options.
+// Layout prioritizes active concurrent lanes ([IN FLIGHT] & [IDEA POOL]) at the top,
+// followed by alerts/hints/provocation, and compact historical summaries at the bottom.
 func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOptions) {
 	g := v.Goal
+
+	var excluded, baselines, inFlight, pausedOrDone, ideas []*store.Item
+	for _, r := range v.Routes() {
+		switch r.Status {
+		case store.StatusAbandoned:
+			excluded = append(excluded, r)
+		case store.StatusBaseline:
+			baselines = append(baselines, r)
+		case store.StatusCandidate:
+			ideas = append(ideas, r)
+		case store.StatusActive:
+			inFlight = append(inFlight, r)
+		default:
+			pausedOrDone = append(pausedOrDone, r)
+		}
+	}
+	activeLanes := append(inFlight, pausedOrDone...)
+
 	fmt.Fprintf(w, "[GOAL %s] %s\n", v.Store.GoalLabel(g.ID), g.Title)
 	modeText := ""
 	if v.IsWild() {
@@ -170,8 +197,8 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 	if g.Status != store.GoalActive {
 		statusText = fmt.Sprintf("status=%s  ", goalStatusLabel(g.Status))
 	}
-	fmt.Fprintf(w, "  %s%sphase=%s  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
-		statusText, modeText, v.ResearchPhase(), g.TotalRuns, g.TotalRuns-g.LastGoalMove, g.Config.MaxDepth, g.Config.MaxStall, v.EffectiveMaxRouteRuns())
+	fmt.Fprintf(w, "  %s%sphase=%s  in_flight=%d  ideas=%d  runs=%d  since_goal_move=%d  max_depth=%d  max_stall=%d  max_route_runs=%d\n",
+		statusText, modeText, v.ResearchPhase(), len(inFlight), len(ideas), g.TotalRuns, g.TotalRuns-g.LastGoalMove, g.Config.MaxDepth, g.Config.MaxStall, v.EffectiveMaxRouteRuns())
 	if len(g.Dirs) > 0 {
 		shortDirs := make([]string, 0, len(g.Dirs))
 		for _, d := range g.Dirs {
@@ -180,136 +207,20 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		fmt.Fprintf(w, "  dirs=%s\n", strings.Join(shortDirs, ", "))
 	}
 
-	// 0. Concrete Scenes / Phenomena anchoring this Goal
-	renderScenesSection(w, v, opts)
-
-	// 1. You Are Here
-	if focus := v.FindItem(g.FocusID); focus != nil {
-		chain := v.PathToRoot(focus.ID)
-		parts := make([]string, 0, len(chain))
-		for _, it := range chain {
-			parts = append(parts, fmt.Sprintf("%s %s", it.ID, truncate(it.Title, 28)))
-		}
-		depth := v.UnresolvedFlawDepth(focus.ID)
-		depthMark := fmt.Sprintf("未解矛盾深度 %d/%d", depth, g.Config.MaxDepth)
-		if depth >= g.Config.MaxDepth {
-			depthMark += " !"
-		}
-		fmt.Fprintf(w, "\n[YOU ARE HERE]\n")
-		fmt.Fprintf(w, "  %s  [%s]\n", strings.Join(parts, " -> "), depthMark)
-		if focus.StopIf != "" && focus.ApprovedBudget > 0 {
-			if focus.Probation {
-				fmt.Fprintf(w, "  复活试用剩余: %d 轮 (来源 %s) | 止损条件: %s\n", focus.ApprovedBudget, focus.RevivedFrom, focus.StopIf)
-			} else {
-				fmt.Fprintf(w, "  续期剩余: %d 轮 | 止损条件: %s\n", focus.ApprovedBudget, focus.StopIf)
-			}
-		}
-	}
-
-	var excluded, baselines, live []*store.Item
-	for _, r := range v.Routes() {
-		switch r.Status {
-		case store.StatusAbandoned:
-			excluded = append(excluded, r)
-		case store.StatusBaseline:
-			baselines = append(baselines, r)
-		default:
-			live = append(live, r)
-		}
-	}
-
-	// 2. Excluded Routes & Lessons
-	if len(excluded) > 0 {
-		fmt.Fprintf(w, "\n[EXCLUDED ROUTES & LESSONS]\n")
-		for _, r := range excluded {
-			desc := v.SubtreeDescendantCount(r.ID)
-			subCosts := v.SubtreeCostCounts(r.ID)
-			var meta []string
-			meta = append(meta, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
-			collapsed := !opts.ExpandClosed && desc > 0
-			if collapsed {
-				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
-			}
-			fmt.Fprintf(w, "  ✗ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
-			if r.Lesson != "" {
-				fmt.Fprintf(w, "      死因: %s\n", r.Lesson)
-			}
-			for _, sp := range r.Sparks {
-				if sp.Status == store.SparkOpen {
-					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sparkSourceLabel(v, sp.FromID), sp.Note)
-				}
-			}
-			if !collapsed {
-				children := v.ChildrenOf(r.ID)
-				for i, ch := range children {
-					renderFlawTree(w, v, ch, "    ", i == len(children)-1, opts)
-				}
-			}
-		}
-	}
-
-	// 2b. Frozen Showdown Baselines / Wild Specimens
-	if len(baselines) > 0 {
-		if v.IsWild() {
-			fmt.Fprintf(w, "\n[SPECIMENS & BASELINES (奇异标本与对照基线)]\n")
-		} else {
-			fmt.Fprintf(w, "\n[BASELINES (赛马对照基线)]\n")
-		}
-		for _, r := range baselines {
-			desc := v.SubtreeDescendantCount(r.ID)
-			subCosts := v.SubtreeCostCounts(r.ID)
-			var meta []string
-			badge := "⛨"
-			label := "已封存基线"
-			if r.Novelty != "" {
-				badge = "🧬"
-				label = "奇异标本"
-			}
-			meta = append(meta, label, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
-			collapsed := !opts.ExpandClosed && desc > 0
-			if collapsed {
-				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
-			}
-			fmt.Fprintf(w, "  %s %s %s  [%s]\n", badge, r.ID, r.Title, strings.Join(meta, " | "))
-			if r.Novelty != "" {
-				fmt.Fprintf(w, "      新机制: %s\n", r.Novelty)
-			}
-			if r.Lesson != "" {
-				if r.Novelty != "" {
-					fmt.Fprintf(w, "      体征/奇异信号: %s\n", r.Lesson)
-				} else {
-					fmt.Fprintf(w, "      战绩/天花板: %s\n", r.Lesson)
-				}
-			}
-			for _, sp := range r.Sparks {
-				if sp.Status == store.SparkOpen {
-					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sparkSourceLabel(v, sp.FromID), sp.Note)
-				}
-			}
-			if !collapsed {
-				children := v.ChildrenOf(r.ID)
-				for i, ch := range children {
-					renderFlawTree(w, v, ch, "    ", i == len(children)-1, opts)
-				}
-			}
-		}
-	}
-
-	// 2c. Positive Deltas originated from this goal
-	renderGoalDeltasSection(w, v, opts)
-
-	// 3. Active & Candidate Routes
-	fmt.Fprintf(w, "\n[ROUTES]\n")
-	if len(live) == 0 {
-		if v.IsWild() {
-			fmt.Fprintf(w, "  (当前无在研新物种，请抛开旧积木放飞立项: expnote route \"新物种\" --novelty \"新动力学\" --taboo \"踩碎哪条主流教条\" [--hybrid \"R?+R?\"])\n")
+	// 1. Concurrent In-Flight Lanes (top priority for multi-topic collaboration)
+	fmt.Fprintf(w, "\n[IN FLIGHT (并行推进中 | %d)]\n", len(activeLanes))
+	if len(activeLanes) == 0 {
+		if len(ideas) > 0 {
+			fmt.Fprintf(w, "  (当前无正在实验路线；下方点子池有 %d 个待验构想，可用 expnote claim <R#> --by <名> 领跑)\n", len(ideas))
+		} else if v.IsWild() {
+			fmt.Fprintf(w, "  (当前无在研新物种；发散提点子: expnote idea \"新物种\" --novelty \"...\" --taboo \"...\"，或直接开跑: expnote route ... --by <名>)\n")
 		} else if len(excluded) == 0 && len(baselines) == 0 {
 			fmt.Fprintf(w, "  (暂无技术路线，可用 expnote route \"路线构想\" --e2e \"如何验证目标\" --ceiling \"结构上限\" 添加)\n")
 		} else {
 			fmt.Fprintf(w, "  (当前无推进中路线，请提出与已有基线/死路结构本质不同的新路线同台赛马: expnote route \"...\" --solves \"...\" --ceiling \"...\")\n")
 		}
 	} else {
-		for idx, r := range live {
+		for idx, r := range activeLanes {
 			if idx > 0 {
 				fmt.Fprintln(w)
 			}
@@ -317,7 +228,53 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		}
 	}
 
-	// 4. Highlights (High Potential / Interesting)
+	// 2. Idea Pool (unclaimed candidate routes proposed concurrently)
+	if len(ideas) > 0 {
+		fmt.Fprintf(w, "\n[IDEA POOL (待验点子池 | %d)]\n", len(ideas))
+		for idx, r := range ideas {
+			if idx > 0 {
+				fmt.Fprintln(w)
+			}
+			renderIdeaRoute(w, v, r)
+		}
+		fmt.Fprintf(w, "  (认领开跑: expnote claim <R#> --by <名称> [--note \"...\"]  |  投喂新点子: expnote idea \"...\" ...)\n")
+	}
+
+	// 3. Structural Alerts
+	alerts := v.Alerts()
+	if len(alerts) > 0 {
+		fmt.Fprintf(w, "\n[ALERTS]\n")
+		for _, a := range alerts {
+			fmt.Fprintf(w, "  ! [%s] %s\n", a.Code, a.Message)
+		}
+	}
+
+	// 4. Meta Method Budget Hints
+	hints := v.BudgetHints()
+	if len(hints) > 0 {
+		if v.IsWild() {
+			fmt.Fprintf(w, "\n[WILD MODE]\n")
+		} else {
+			fmt.Fprintf(w, "\n[BUDGET HINT]\n")
+		}
+		for _, h := range hints {
+			fmt.Fprintf(w, "  -> %s\n", h)
+		}
+	}
+
+	// 4b. Cross-disciplinary provocation in wild mode (randomized per view for concurrent ideation)
+	if v.IsWild() {
+		fmt.Fprintf(w, "\n[WILD PROVOCATION (跨学科放飞挑衅)]\n")
+		fmt.Fprintf(w, "  ⚡ %s\n", v.WildProvocation())
+	}
+
+	// 5. Concrete Scenes / Phenomena anchoring this Goal
+	renderScenesSection(w, v, opts)
+
+	// 6. Positive Deltas originated from this goal
+	renderGoalDeltasSection(w, v, opts)
+
+	// 7. Highlights (High Potential / Interesting)
 	var potentials, interestings []*store.Item
 	for _, it := range v.Items() {
 		if v.IsEffectivelyClosed(it.ID) || it.Status == store.StatusResolved {
@@ -344,35 +301,104 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		}
 	}
 
-	// 5. Structural Alerts
-	alerts := v.Alerts()
-	if len(alerts) > 0 {
-		fmt.Fprintf(w, "\n[ALERTS]\n")
-		for _, a := range alerts {
-			fmt.Fprintf(w, "  ! [%s] %s\n", a.Code, a.Message)
+	// 8. Frozen Showdown Baselines / Wild Specimens (compact summaries by default; full text with --all or show R#)
+	if len(baselines) > 0 {
+		compactHint := ""
+		if !opts.ExpandClosed {
+			compactHint = " | 摘要, 全文见 --all 或 show R#"
 		}
-	}
-
-	// 6. Meta Method Budget Hints
-	hints := v.BudgetHints()
-	if len(hints) > 0 {
 		if v.IsWild() {
-			fmt.Fprintf(w, "\n[WILD MODE]\n")
+			fmt.Fprintf(w, "\n[SPECIMENS & BASELINES (奇异标本与对照基线 | %d%s)]\n", len(baselines), compactHint)
 		} else {
-			fmt.Fprintf(w, "\n[BUDGET HINT]\n")
+			fmt.Fprintf(w, "\n[BASELINES (赛马对照基线 | %d%s)]\n", len(baselines), compactHint)
 		}
-		for _, h := range hints {
-			fmt.Fprintf(w, "  -> %s\n", h)
+		for _, r := range baselines {
+			desc := v.SubtreeDescendantCount(r.ID)
+			subCosts := v.SubtreeCostCounts(r.ID)
+			var meta []string
+			badge := "⛨"
+			label := "已封存基线"
+			if r.Novelty != "" {
+				badge = "🧬"
+				label = "奇异标本"
+			}
+			meta = append(meta, label, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
+			collapsed := !opts.ExpandClosed && desc > 0
+			if collapsed {
+				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
+			}
+			fmt.Fprintf(w, "  %s %s %s  [%s]\n", badge, r.ID, r.Title, strings.Join(meta, " | "))
+			if r.Novelty != "" {
+				nov := r.Novelty
+				if !opts.ExpandClosed {
+					nov = truncate(nov, 110)
+				}
+				fmt.Fprintf(w, "      新机制: %s\n", nov)
+			}
+			if r.Lesson != "" {
+				les := r.Lesson
+				if !opts.ExpandClosed {
+					les = truncate(les, 130)
+				}
+				if r.Novelty != "" {
+					fmt.Fprintf(w, "      体征/奇异信号: %s\n", les)
+				} else {
+					fmt.Fprintf(w, "      战绩/天花板: %s\n", les)
+				}
+			}
+			for _, sp := range r.Sparks {
+				if sp.Status == store.SparkOpen {
+					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sparkSourceLabel(v, sp.FromID), sp.Note)
+				}
+			}
+			if !collapsed {
+				children := v.ChildrenOf(r.ID)
+				for i, ch := range children {
+					renderFlawTree(w, v, ch, "    ", i == len(children)-1, opts)
+				}
+			}
 		}
 	}
 
-	// 6b. Cross-disciplinary provocation in wild mode
-	if v.IsWild() {
-		fmt.Fprintf(w, "\n[WILD PROVOCATION (跨学科放飞挑衅)]\n")
-		fmt.Fprintf(w, "  ⚡ %s\n", v.WildProvocation())
+	// 9. Excluded Routes & Lessons (compact summaries by default; full text with --all or show R#)
+	if len(excluded) > 0 {
+		compactHint := ""
+		if !opts.ExpandClosed {
+			compactHint = " | 摘要, 全文见 --all 或 show R#"
+		}
+		fmt.Fprintf(w, "\n[EXCLUDED ROUTES & LESSONS (%d%s)]\n", len(excluded), compactHint)
+		for _, r := range excluded {
+			desc := v.SubtreeDescendantCount(r.ID)
+			subCosts := v.SubtreeCostCounts(r.ID)
+			var meta []string
+			meta = append(meta, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
+			collapsed := !opts.ExpandClosed && desc > 0
+			if collapsed {
+				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
+			}
+			fmt.Fprintf(w, "  ✗ %s %s  [%s]\n", r.ID, r.Title, strings.Join(meta, " | "))
+			if r.Lesson != "" {
+				les := r.Lesson
+				if !opts.ExpandClosed {
+					les = truncate(les, 130)
+				}
+				fmt.Fprintf(w, "      死因: %s\n", les)
+			}
+			for _, sp := range r.Sparks {
+				if sp.Status == store.SparkOpen {
+					fmt.Fprintf(w, "      💡 跨路火花 (来自 %s): %s\n", sparkSourceLabel(v, sp.FromID), sp.Note)
+				}
+			}
+			if !collapsed {
+				children := v.ChildrenOf(r.ID)
+				for i, ch := range children {
+					renderFlawTree(w, v, ch, "    ", i == len(children)-1, opts)
+				}
+			}
+		}
 	}
 
-	// 7. Global Proven Deltas (unified local store, zero external DB!)
+	// 10. Global Proven Deltas (unified local store, zero external DB!)
 	shouldShowAlpha := !opts.SkipAlpha && (opts.ForceAlpha || v.ResearchPhase() != store.PhaseExploit)
 	if shouldShowAlpha {
 		proven := v.Store.ProvenDeltas()
@@ -403,15 +429,80 @@ func sparkSourceLabel(v *store.GoalView, fromID string) string {
 	return fromID
 }
 
+func claimBadge(it *store.Item) string {
+	if it.Owner == "" {
+		return ""
+	}
+	var parts []string
+	parts = append(parts, "👷 "+it.Owner)
+	if it.ClaimNote != "" {
+		parts = append(parts, truncate(it.ClaimNote, 28))
+	}
+	if it.ClaimedAt != nil {
+		if age := store.FormatRelativeAge(*it.ClaimedAt); age != "" {
+			parts = append(parts, age)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func renderIdeaRoute(w io.Writer, v *store.GoalView, r *store.Item) {
+	tagMark := tagBadge(r.Tag)
+	var meta []string
+	meta = append(meta, "待认领")
+	if r.ProposedBy != "" {
+		meta = append(meta, "提出:"+r.ProposedBy)
+	}
+	if age := store.FormatRelativeAge(r.CreatedAt); age != "" {
+		meta = append(meta, age)
+	}
+	if !v.IsWild() && r.EndToEnd == "" {
+		meta = append(meta, "雏形·未接端到端")
+	}
+
+	fmt.Fprintf(w, "  💡 %s %s%s  [%s]\n", r.ID, r.Title, tagMark, strings.Join(meta, " | "))
+	if r.Novelty != "" {
+		fmt.Fprintf(w, "     ↳ 新物种机制: %s\n", r.Novelty)
+	}
+	if r.Taboo != "" {
+		fmt.Fprintf(w, "     ↳ 踩碎教条: %s\n", r.Taboo)
+	}
+	if r.Hybrid != "" {
+		fmt.Fprintf(w, "     ↳ 跨物种杂交: %s\n", r.Hybrid)
+	}
+	if r.Breaks != "" {
+		fmt.Fprintf(w, "     ↳ 破框打破: %s\n", r.Breaks)
+	}
+	if r.Solves != "" {
+		fmt.Fprintf(w, "     ↳ 绕开: %s\n", r.Solves)
+	}
+	if r.EndToEnd != "" {
+		fmt.Fprintf(w, "     ↳ 接回目标: %s\n", r.EndToEnd)
+	}
+	if r.Ceiling != "" {
+		fmt.Fprintf(w, "     ↳ 架构天花板: %s\n", r.Ceiling)
+	}
+	if len(r.Scenes) > 0 {
+		fmt.Fprintf(w, "     ↳ 目标场景: %s\n", strings.Join(r.Scenes, ", "))
+	}
+	if len(r.UsesDeltas) > 0 {
+		fmt.Fprintf(w, "     ↳ 复用武器: %s\n", strings.Join(r.UsesDeltas, ", "))
+	}
+}
+
 func renderLiveRoute(w io.Writer, v *store.GoalView, r *store.Item, opts RenderOptions) {
 	tagMark := tagBadge(r.Tag)
-	focusMark := ""
-	if v.Goal.FocusID == r.ID {
-		focusMark = " <- 当前"
-	}
 
 	var meta []string
 	meta = append(meta, statusLabel(r))
+	if cb := claimBadge(r); cb != "" {
+		meta = append(meta, cb)
+	} else if r.Status == store.StatusActive {
+		meta = append(meta, "未认领")
+	}
+	if r.ProposedBy != "" && !strings.EqualFold(r.ProposedBy, r.Owner) {
+		meta = append(meta, "提出:"+r.ProposedBy)
+	}
 	if !v.IsWild() && r.EndToEnd == "" && (r.Status == store.StatusActive || r.Status == store.StatusCandidate) {
 		meta = append(meta, "雏形·未接端到端")
 	}
@@ -439,8 +530,16 @@ func renderLiveRoute(w io.Writer, v *store.GoalView, r *store.Item, opts RenderO
 		meta = append(meta, fmt.Sprintf("连续无进展%d", r.StallCount))
 	}
 
-	fmt.Fprintf(w, "  %s %s%s  [%s]%s\n",
-		r.ID, r.Title, tagMark, strings.Join(meta, " | "), focusMark)
+	fmt.Fprintf(w, "  %s %s%s  [%s]\n",
+		r.ID, r.Title, tagMark, strings.Join(meta, " | "))
+
+	if r.StopIf != "" && r.ApprovedBudget > 0 {
+		if r.Probation {
+			fmt.Fprintf(w, "     ↳ 复活试用剩余: %d 轮 (来源 %s) | 止损: %s\n", r.ApprovedBudget, sparkSourceLabel(v, r.RevivedFrom), r.StopIf)
+		} else {
+			fmt.Fprintf(w, "     ↳ 续期剩余: %d 轮 | 止损: %s\n", r.ApprovedBudget, r.StopIf)
+		}
+	}
 
 	if r.RevivedFrom != "" {
 		if r.Lesson != "" {
@@ -497,16 +596,15 @@ func renderFlawTree(w io.Writer, v *store.GoalView, it *store.Item, prefix strin
 	}
 
 	tagMark := tagBadge(it.Tag)
-	focusMark := ""
-	if v.Goal.FocusID == it.ID {
-		focusMark = " <- 当前"
-	}
 
 	desc := v.SubtreeDescendantCount(it.ID)
 	collapsed := it.Status == store.StatusAbandoned && !opts.ExpandClosed && desc > 0
 
 	var meta []string
 	meta = append(meta, statusLabel(it))
+	if cb := claimBadge(it); cb != "" {
+		meta = append(meta, cb)
+	}
 	meta = append(meta, v.ItemCostCounts(it.ID).String())
 	if it.Status == store.StatusActive || it.Status == store.StatusPaused {
 		meta = append(meta, fmt.Sprintf("深度%d", v.UnresolvedFlawDepth(it.ID)))
@@ -518,8 +616,8 @@ func renderFlawTree(w io.Writer, v *store.GoalView, it *store.Item, prefix strin
 		meta = append(meta, fmt.Sprintf("连续无进展%d", it.StallCount))
 	}
 
-	fmt.Fprintf(w, "%s%s %s%s  [%s]%s\n",
-		branch, it.ID, it.Title, tagMark, strings.Join(meta, " | "), focusMark)
+	fmt.Fprintf(w, "%s%s %s%s  [%s]\n",
+		branch, it.ID, it.Title, tagMark, strings.Join(meta, " | "))
 	if it.Status == store.StatusAbandoned && it.Lesson != "" {
 		fmt.Fprintf(w, "%s   死因: %s\n", childPrefix, it.Lesson)
 	}
@@ -590,6 +688,19 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 		fmt.Fprintf(w, " | 所属: %s | 未解矛盾深度: %d/%d", it.ParentID, v.UnresolvedFlawDepth(it.ID), v.Goal.Config.MaxDepth)
 	}
 	fmt.Fprintln(w)
+	if it.ProposedBy != "" {
+		fmt.Fprintf(w, "  提出者: %s\n", it.ProposedBy)
+	}
+	if it.Owner != "" {
+		claimInfo := it.Owner
+		if it.ClaimedAt != nil {
+			claimInfo += " (" + store.FormatRelativeAge(*it.ClaimedAt) + ")"
+		}
+		if it.ClaimNote != "" {
+			claimInfo += " | " + it.ClaimNote
+		}
+		fmt.Fprintf(w, "  当前认领: 👷 %s\n", claimInfo)
+	}
 	if it.Novelty != "" {
 		fmt.Fprintf(w, "  新物种机制: %s\n", it.Novelty)
 	}
@@ -654,6 +765,9 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 	}
 	for _, r := range it.Runs {
 		vStr := ""
+		if r.By != "" {
+			vStr += " | by:" + r.By
+		}
 		if r.Resolved {
 			vStr += " +resolved"
 		}
@@ -700,7 +814,11 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 			if d.Budget > 0 {
 				extra += fmt.Sprintf(" (budget=%d, stop_if=%q)", d.Budget, d.StopIf)
 			}
-			fmt.Fprintf(w, "  #%d %s %s%s | 理由: %s\n", d.Seq, d.ItemID, d.Action, extra, d.Reason)
+			byPart := ""
+			if d.By != "" {
+				byPart = " [by " + d.By + "]"
+			}
+			fmt.Fprintf(w, "  #%d %s %s%s%s | 理由: %s\n", d.Seq, d.ItemID, d.Action, extra, byPart, d.Reason)
 		}
 	}
 }

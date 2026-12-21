@@ -172,3 +172,92 @@ func TestCLISparkTier3AuditWildAndImport(t *testing.T) {
 		t.Fatalf("show imported delta failed (%d): %s", code, out)
 	}
 }
+
+func TestCLIMultiTopicConcurrentWildWorkflow(t *testing.T) {
+	tmp := t.TempDir()
+	storePath := filepath.Join(tmp, "store.json")
+
+	if code, _, errOut := runCLI(t, storePath, "goal", "add", "原生神经计算", "--slug", "live-mind", "--mode", "wild"); code != ExitOK {
+		t.Fatalf("goal add wild failed (%d): %s", code, errOut)
+	}
+
+	// 1. Ideation session: `idea` in WILD mode must still satisfy --novelty and --taboo.
+	if code, _, _ := runCLI(t, storePath, "-g", "live-mind", "idea", "廉价乐高", "--by", "宪宪"); code != ExitGate {
+		t.Fatalf("expected ExitGate for Lego idea in wild mode, got %d", code)
+	}
+
+	// Valid ideas via EXPNOTE_ACTOR and --by land in [IDEA POOL].
+	t.Setenv("EXPNOTE_ACTOR", "宪宪")
+	code, out, errOut := runCLI(t, storePath, "-g", "live-mind", "idea", "耗散晶格场",
+		"--novelty", "局部负自由能耗散晶格沉淀慢吸引子", "--taboo", "禁用外层AdamW优化器")
+	if code != ExitOK || !strings.Contains(out, "[IDEA POOL (待验点子池 | 1)]") || !strings.Contains(out, "提出:宪宪") {
+		t.Fatalf("idea R1 failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, storePath, "-g", "live-mind", "idea", "相位干涉谐波网",
+		"--novelty", "复数振子谐波干涉编码记忆", "--taboo", "禁用实数静态权重矩阵", "--by", "斑斑")
+	if code != ExitOK || !strings.Contains(out, "[IDEA POOL (待验点子池 | 2)]") || !strings.Contains(out, "提出:斑斑") {
+		t.Fatalf("idea R2 failed (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	// 2. Experiment worker 1 claims R1 -> moves to [IN FLIGHT].
+	code, out, errOut = runCLI(t, storePath, "claim", "R1", "--by", "斑斑-exp1", "--note", "S档2轮验活")
+	if code != ExitOK || !strings.Contains(out, "[IN FLIGHT (并行推进中 | 1)]") || !strings.Contains(out, "👷 斑斑-exp1") {
+		t.Fatalf("claim R1 failed (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	// 3. Experiment worker 2 tries to claim R1 -> blocked with ExitGate (ALREADY_CLAIMED), then claims R2.
+	if code, _, errOut := runCLI(t, storePath, "claim", "R1", "--by", "砚砚-exp2"); code != ExitGate || !strings.Contains(errOut, "并发认领冲突") {
+		t.Fatalf("expected ALREADY_CLAIMED conflict for R1, got code=%d err=%s", code, errOut)
+	}
+	if code, out, errOut := runCLI(t, storePath, "claim", "R2", "--by", "砚砚-exp2", "--note", "并行跑R2"); code != ExitOK || !strings.Contains(out, "[IN FLIGHT (并行推进中 | 2)]") {
+		t.Fatalf("claim R2 failed (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	// 4. Skeptic (codex) logs a run on R1 without being blocked, receiving a soft claim notice.
+	code, out, errOut = runCLI(t, storePath, "log", "R1", "首轮S档验活无泄漏", "--effect", "support", "--cost", "S", "--by", "codex")
+	if code != ExitOK || !strings.Contains(out, "当前认领人为 斑斑-exp1") {
+		t.Fatalf("skeptic log on R1 failed (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	// 5. R1 hits 2-run wild cap (ExitGate), but R2 and new ideas remain unblocked!
+	if code, _, _ := runCLI(t, storePath, "log", "R1", "第2轮S档见反常识相变", "--effect", "support", "--cost", "S", "--by", "斑斑-exp1"); code != ExitGate {
+		t.Fatalf("expected R1 2nd run to trigger wild cap ExitGate, got %d", code)
+	}
+	if code, _, errOut := runCLI(t, storePath, "log", "R2", "R2并行首轮活学成功", "--effect", "support", "--cost", "S", "--by", "砚砚-exp2"); code != ExitOK {
+		t.Fatalf("R2 log should not be blocked by R1 cap (%d): %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, storePath, "-g", "live-mind", "idea", "第三物种", "--novelty", "生态位竞争", "--taboo", "禁用全局softmax", "--by", "宪宪"); code != ExitOK {
+		t.Fatalf("new idea should not be blocked by R1 cap (%d): %s", code, errOut)
+	}
+
+	// 6. Freeze R1 with a long lesson -> verify overview puts IN FLIGHT & IDEA POOL above truncated history,
+	// while `--all` and `show R1` preserve the full lesson text.
+	longTail := "UNIQUE_FULL_LESSON_TAIL_MARKER_2026"
+	longLesson := strings.Repeat("奇异信号实测细节记录与物理相变分析说明，", 10) + longTail
+	if code, _, errOut := runCLI(t, storePath, "decide", "R1", "freeze", "--lesson", longLesson, "--by", "斑斑-exp1"); code != ExitOK {
+		t.Fatalf("freeze R1 failed (%d): %s", code, errOut)
+	}
+
+	code, overview, errOut := runCLI(t, storePath, "-g", "live-mind", "status")
+	if code != ExitOK {
+		t.Fatalf("status failed (%d): %s", code, errOut)
+	}
+	idxInFlight := strings.Index(overview, "[IN FLIGHT")
+	idxIdeaPool := strings.Index(overview, "[IDEA POOL")
+	idxSpecimens := strings.Index(overview, "[SPECIMENS & BASELINES")
+	if idxInFlight < 0 || idxIdeaPool < 0 || idxSpecimens < 0 || !(idxInFlight < idxIdeaPool && idxIdeaPool < idxSpecimens) {
+		t.Fatalf("expected [IN FLIGHT] < [IDEA POOL] < [SPECIMENS & BASELINES], got:\n%s", overview)
+	}
+	if strings.Contains(overview, longTail) {
+		t.Fatalf("expected default overview to truncate very long historical lesson, got:\n%s", overview)
+	}
+
+	code, fullOverview, _ := runCLI(t, storePath, "-g", "live-mind", "status", "--all")
+	if code != ExitOK || !strings.Contains(fullOverview, longTail) {
+		t.Fatalf("expected status --all to show full lesson, got:\n%s", fullOverview)
+	}
+	code, detail, _ := runCLI(t, storePath, "show", "R1")
+	if code != ExitOK || !strings.Contains(detail, longTail) || !strings.Contains(detail, "by:codex") {
+		t.Fatalf("expected show R1 to preserve full lesson and run actor, got:\n%s", detail)
+	}
+}

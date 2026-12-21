@@ -2,7 +2,11 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -129,25 +133,37 @@ func TestStallGateAndContinueBudgetLifecycle(t *testing.T) {
 	}
 }
 
-func TestPreventRouteRenameEvasionWithoutSolves(t *testing.T) {
+func TestBlockedRouteDoesNotBlockConcurrentNewRoutes(t *testing.T) {
 	_, v := mustNewGoalView(t, AddGoalOptions{MaxDepth: 3, MaxStall: 2, MaxRouteRuns: 10})
-	r1, _ := v.AddRoute(AddRouteOptions{Title: "路线A"})
-	f1, _ := v.AddFlaw(AddFlawOptions{Title: "死结", UnderID: r1.ID})
-	_, _ = v.LogRun(LogOptions{ItemID: f1.ID, Summary: "败1", Effect: EffectRefute})
-	_, _ = v.LogRun(LogOptions{ItemID: f1.ID, Summary: "败2", Effect: EffectRefute})
+	r1, _ := v.AddRoute(AddRouteOptions{Title: "路线A", By: "cat-a"})
+	f1, _ := v.AddFlaw(AddFlawOptions{Title: "死结", UnderID: r1.ID, By: "cat-a"})
+	_, _ = v.LogRun(LogOptions{ItemID: f1.ID, Summary: "败1", Effect: EffectRefute, By: "cat-a"})
+	_, _ = v.LogRun(LogOptions{ItemID: f1.ID, Summary: "败2", Effect: EffectRefute, By: "cat-a"})
 
-	_, err := v.AddRoute(AddRouteOptions{Title: "换皮路线B"})
+	// R1's own flaw is still blocked by REVIEW_REQUIRED.
+	_, err := v.LogRun(LogOptions{ItemID: f1.ID, Summary: "硬跑第3次", Effect: EffectRefute, By: "cat-a"})
 	var gateErr *GateError
-	if !errors.As(err, &gateErr) || gateErr.Code != "SOLVES_REQUIRED" {
-		t.Fatalf("expected SOLVES_REQUIRED, got: %v", err)
+	if !errors.As(err, &gateErr) || gateErr.Code != "REVIEW_REQUIRED" {
+		t.Fatalf("expected REVIEW_REQUIRED on blocked F1, got: %v", err)
+	}
+	if v.ResearchPhase() != PhaseReviewStall {
+		t.Fatalf("expected PhaseReviewStall when the only active route is blocked, got %s", v.ResearchPhase())
 	}
 
-	r2, err := v.AddRoute(AddRouteOptions{Title: "本质不同的路线B", Solves: "绕开 R1 静态权重死结", EndToEnd: "端到端评测"})
+	// Concurrent session can still add a new active route or idea without being blocked by R1.
+	r2, err := v.AddRoute(AddRouteOptions{Title: "并发路线B", EndToEnd: "端到端评测", By: "cat-b"})
 	if err != nil {
-		t.Fatalf("AddRoute with --solves failed: %v", err)
+		t.Fatalf("concurrent AddRoute should not be blocked by unrelated R1: %v", err)
 	}
-	if r2.ID != "R2" {
-		t.Fatalf("expected R2, got %s", r2.ID)
+	if r2.ID != "R2" || r2.Owner != "cat-b" {
+		t.Fatalf("expected R2 owned by cat-b, got id=%s owner=%s", r2.ID, r2.Owner)
+	}
+	// With healthy R2 actively running, Goal phase returns to Explore rather than freezing the whole Goal.
+	if v.ResearchPhase() != PhaseExplore {
+		t.Fatalf("expected PhaseExplore while concurrent R2 is healthy, got %s", v.ResearchPhase())
+	}
+	if _, err := v.AddRoute(AddRouteOptions{Title: "点子C", Candidate: true, By: "cat-c"}); err != nil {
+		t.Fatalf("concurrent candidate idea should succeed: %v", err)
 	}
 }
 
@@ -329,5 +345,168 @@ func TestWildModeGatesAndTwoRunLightningCap(t *testing.T) {
 	res, err := v.LogRun(LogOptions{ItemID: r1.ID, Summary: "2轮到顶", Effect: EffectSupport, Cost: CostS})
 	if err != nil || !res.TriggeredReview {
 		t.Fatalf("expected 2-run wild lightning cap review trigger, err=%v", err)
+	}
+	// WILD mode stays in PhaseWild even when one species hits its 2-run cap so other topics keep ideating.
+	if v.ResearchPhase() != PhaseWild {
+		t.Fatalf("expected PhaseWild to remain active during concurrent wild exploration, got %s", v.ResearchPhase())
+	}
+
+	// WILD idea pool candidates must also pass novelty + taboo gates (no Lego spam in idea pool).
+	_, err = v.AddRoute(AddRouteOptions{Title: "水货点子", Candidate: true})
+	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_NOVELTY_REQUIRED" {
+		t.Fatalf("expected WILD_NOVELTY_REQUIRED on wild candidate idea, got: %v", err)
+	}
+	_, err = v.AddRoute(AddRouteOptions{Title: "半套点子", Novelty: "局域自催化", Candidate: true})
+	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_TABOO_REQUIRED" {
+		t.Fatalf("expected WILD_TABOO_REQUIRED on wild candidate idea, got: %v", err)
+	}
+	idea, err := v.AddRoute(AddRouteOptions{Title: "图灵斑图记忆", Novelty: "反应扩散局部竞争记忆", Taboo: "禁用全局路由器", Candidate: true, By: "xianxian"})
+	if err != nil {
+		t.Fatalf("valid wild idea failed: %v", err)
+	}
+	if idea.Status != StatusCandidate || idea.Owner != "" || idea.ProposedBy != "xianxian" {
+		t.Fatalf("unexpected wild idea state: status=%s owner=%s proposed_by=%s", idea.Status, idea.Owner, idea.ProposedBy)
+	}
+}
+
+func TestClaimUnclaimForceTakeoverAndFreezeCleanup(t *testing.T) {
+	_, v := mustNewGoalView(t, AddGoalOptions{Mode: ModeWild})
+	r1, err := v.AddRoute(AddRouteOptions{
+		Title: "耗散吸引子场", Novelty: "热耗散低熵吸引子", Taboo: "禁用静态实数权重",
+		Candidate: true, By: "xianxian",
+	})
+	if err != nil {
+		t.Fatalf("AddRoute idea failed: %v", err)
+	}
+
+	// Worker A claims R1 from idea pool -> becomes active & owned by banban.
+	if _, err := v.ClaimItem(ClaimOptions{ItemID: r1.ID, By: "banban", Note: "S档验活"}); err != nil {
+		t.Fatalf("ClaimItem failed: %v", err)
+	}
+	if r1.Status != StatusActive || r1.Owner != "banban" || r1.ClaimedAt == nil || r1.ClaimNote != "S档验活" {
+		t.Fatalf("unexpected claimed state: %+v", r1)
+	}
+
+	// Worker B trying to claim R1 without --force is blocked by ALREADY_CLAIMED.
+	_, err = v.ClaimItem(ClaimOptions{ItemID: r1.ID, By: "yanyan"})
+	var gateErr *GateError
+	if !errors.As(err, &gateErr) || gateErr.Code != "ALREADY_CLAIMED" {
+		t.Fatalf("expected ALREADY_CLAIMED, got: %v", err)
+	}
+
+	// Unclaiming a 0-run route returns it to candidate ([IDEA POOL]).
+	_, returned, err := v.UnclaimItem(r1.ID, "banban", false)
+	if err != nil || !returned || r1.Status != StatusCandidate || r1.Owner != "" {
+		t.Fatalf("expected 0-run unclaim to return R1 to candidate, returned=%v status=%s owner=%s err=%v", returned, r1.Status, r1.Owner, err)
+	}
+
+	// Re-claim by banban, then skeptic (codex) logs a verification run without being blocked.
+	if _, err := v.ClaimItem(ClaimOptions{ItemID: r1.ID, By: "banban"}); err != nil {
+		t.Fatalf("re-claim failed: %v", err)
+	}
+	res, err := v.LogRun(LogOptions{ItemID: r1.ID, Summary: "独立复核无泄漏", Effect: EffectSupport, Cost: CostS, By: "codex"})
+	if err != nil {
+		t.Fatalf("non-owner skeptic log should succeed, got: %v", err)
+	}
+	if res.ClaimNotice == "" || r1.Owner != "banban" || res.Run.By != "codex" {
+		t.Fatalf("expected soft claim notice without overwriting owner; notice=%q owner=%s run.by=%s", res.ClaimNotice, r1.Owner, res.Run.By)
+	}
+
+	// Force takeover by yanyan succeeds.
+	if _, err := v.ClaimItem(ClaimOptions{ItemID: r1.ID, By: "yanyan", Note: "接棒跑第2轮", Force: true}); err != nil {
+		t.Fatalf("force claim failed: %v", err)
+	}
+	if r1.Owner != "yanyan" || r1.ClaimNote != "接棒跑第2轮" {
+		t.Fatalf("expected yanyan to own R1 after --force, got owner=%s note=%s", r1.Owner, r1.ClaimNote)
+	}
+
+	// Freezing R1 automatically releases ownership.
+	if _, err := v.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionFreeze, Lesson: "奇异信号成立", By: "yanyan"}); err != nil {
+		t.Fatalf("freeze failed: %v", err)
+	}
+	if r1.Owner != "" || r1.ClaimedAt != nil {
+		t.Fatalf("expected freeze to clear ownership, got owner=%q", r1.Owner)
+	}
+}
+
+func TestConcurrentAlertsScanAllActiveRoutesNotJustFocus(t *testing.T) {
+	_, v := mustNewGoalView(t, AddGoalOptions{MaxDepth: 2, MaxStall: 3, MaxRouteRuns: 10})
+	r1, _ := v.AddRoute(AddRouteOptions{Title: "路线1", By: "cat-1"})
+	f1, _ := v.AddFlaw(AddFlawOptions{Title: "矛盾1", UnderID: r1.ID})
+	f2, _ := v.AddFlaw(AddFlawOptions{Title: "矛盾2", UnderID: f1.ID})
+	// Route 2 becomes the latest FocusID, moving focus away from F2.
+	_, _ = v.AddRoute(AddRouteOptions{Title: "路线2", By: "cat-2"})
+
+	foundDepthAlert := false
+	for _, a := range v.Alerts() {
+		if a.Code == "DEPTH_LIMIT" && a.ItemID == f2.ID {
+			foundDepthAlert = true
+		}
+	}
+	if !foundDepthAlert {
+		t.Fatalf("expected DEPTH_LIMIT alert on non-focus active branch %s, got alerts: %+v", f2.ID, v.Alerts())
+	}
+}
+
+func TestConcurrentFlockClaimRaceOnlyOneWins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	if _, err := WithLock(path, func(st *Store) (bool, error) {
+		g, err := st.AddGoal(AddGoalOptions{Title: "并发竞态测试", Slug: "race", Mode: ModeWild})
+		if err != nil {
+			return false, err
+		}
+		_, err = st.ViewForGoal(g).AddRoute(AddRouteOptions{
+			Title: "抢领目标", Novelty: "新动力学", Taboo: "碎教条", Candidate: true,
+		})
+		return err == nil, err
+	}); err != nil {
+		t.Fatalf("setup store failed: %v", err)
+	}
+
+	const workers = 8
+	var wins atomic.Int32
+	var conflicts atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		workerName := fmt.Sprintf("cat-%d", i)
+		go func(name string) {
+			defer wg.Done()
+			<-start
+			_, err := WithLock(path, func(st *Store) (bool, error) {
+				v, _, rErr := st.ViewForItem("R1")
+				if rErr != nil {
+					return false, rErr
+				}
+				_, cErr := v.ClaimItem(ClaimOptions{ItemID: "R1", By: name, Note: "S档"})
+				return cErr == nil, cErr
+			})
+			if err == nil {
+				wins.Add(1)
+				return
+			}
+			var ge *GateError
+			if errors.As(err, &ge) && ge.Code == "ALREADY_CLAIMED" {
+				conflicts.Add(1)
+				return
+			}
+			t.Errorf("worker %s got unexpected error: %v", name, err)
+		}(workerName)
+	}
+	close(start)
+	wg.Wait()
+
+	if wins.Load() != 1 || conflicts.Load() != workers-1 {
+		t.Fatalf("expected exactly 1 winner and %d conflicts, got wins=%d conflicts=%d", workers-1, wins.Load(), conflicts.Load())
+	}
+	st, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load after concurrent race failed: %v", err)
+	}
+	r1 := st.FindItem("R1")
+	if r1 == nil || r1.Status != StatusActive || r1.Owner == "" {
+		t.Fatalf("expected R1 cleanly claimed on disk, got %+v", r1)
 	}
 }

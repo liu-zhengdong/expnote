@@ -307,18 +307,30 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		if !opts.ExpandClosed {
 			compactHint = " | 摘要, 全文见 --all 或 show R#"
 		}
+		orderedBaselines := baselines
 		if v.IsWild() {
 			fmt.Fprintf(w, "\n[SPECIMENS & BASELINES (奇异标本与对照基线 | %d%s)]\n", len(baselines), compactHint)
+			// In WILD mode, surface wild specimens (🧬) before conventional historical baselines (⛨).
+			var specimens, regular []*store.Item
+			for _, r := range baselines {
+				if r.Novelty != "" {
+					specimens = append(specimens, r)
+				} else {
+					regular = append(regular, r)
+				}
+			}
+			orderedBaselines = append(specimens, regular...)
 		} else {
 			fmt.Fprintf(w, "\n[BASELINES (赛马对照基线 | %d%s)]\n", len(baselines), compactHint)
 		}
-		for _, r := range baselines {
+		for _, r := range orderedBaselines {
 			desc := v.SubtreeDescendantCount(r.ID)
 			subCosts := v.SubtreeCostCounts(r.ID)
 			var meta []string
 			badge := "⛨"
 			label := "已封存基线"
-			if r.Novelty != "" {
+			isSpecimen := r.Novelty != ""
+			if isSpecimen {
 				badge = "🧬"
 				label = "奇异标本"
 			}
@@ -328,22 +340,26 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
 			}
 			fmt.Fprintf(w, "  %s %s %s  [%s]\n", badge, r.ID, r.Title, strings.Join(meta, " | "))
-			if r.Novelty != "" {
-				nov := r.Novelty
-				if !opts.ExpandClosed {
-					nov = truncate(nov, 110)
-				}
-				fmt.Fprintf(w, "      新机制: %s\n", nov)
-			}
-			if r.Lesson != "" {
-				les := r.Lesson
-				if !opts.ExpandClosed {
-					les = truncate(les, 130)
-				}
+			// In WILD default view, fold conventional (non-specimen) baselines to a single line.
+			foldRegularInWild := v.IsWild() && !isSpecimen && !opts.ExpandClosed
+			if !foldRegularInWild {
 				if r.Novelty != "" {
-					fmt.Fprintf(w, "      体征/奇异信号: %s\n", les)
-				} else {
-					fmt.Fprintf(w, "      战绩/天花板: %s\n", les)
+					nov := r.Novelty
+					if !opts.ExpandClosed {
+						nov = truncate(nov, 110)
+					}
+					fmt.Fprintf(w, "      新机制: %s\n", nov)
+				}
+				if r.Lesson != "" {
+					les := r.Lesson
+					if !opts.ExpandClosed {
+						les = truncate(les, 130)
+					}
+					if isSpecimen {
+						fmt.Fprintf(w, "      体征/奇异信号: %s\n", les)
+					} else {
+						fmt.Fprintf(w, "      战绩/天花板: %s\n", les)
+					}
 				}
 			}
 			for _, sp := range r.Sparks {

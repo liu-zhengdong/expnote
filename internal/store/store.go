@@ -61,6 +61,7 @@ func NewStore() *Store {
 		Goals:     []*Goal{},
 		Scenes:    []*Scene{},
 		Deltas:    []*Delta{},
+		Clues:     []*Clue{},
 		Items:     []*Item{},
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -121,6 +122,9 @@ func normalizeStore(st *Store) {
 	if st.Deltas == nil {
 		st.Deltas = []*Delta{}
 	}
+	if st.Clues == nil {
+		st.Clues = []*Clue{}
+	}
 	if st.Items == nil {
 		st.Items = []*Item{}
 	}
@@ -159,6 +163,14 @@ func normalizeStore(st *Store) {
 		}
 		if n := parseIDSeq(d.ID, 'D'); n > st.NextDSeq {
 			st.NextDSeq = n
+		}
+	}
+	for _, c := range st.Clues {
+		if c.Status == "" {
+			c.Status = ClueOpen
+		}
+		if n := parseIDSeq(c.ID, 'C'); n > st.NextCSeq {
+			st.NextCSeq = n
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/liuzhengdong/expnote/internal/scout"
 	"github.com/liuzhengdong/expnote/internal/store"
 )
 
@@ -22,6 +23,7 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 	activeGoals := st.ActiveGoals()
 	unassigned := st.UnassignedScenes(false)
 	proven := st.ProvenDeltas()
+	openClues := st.OpenClues()
 	activeDeltas := 0
 	for _, d := range st.Deltas {
 		if d.Status == store.DeltaActive {
@@ -29,8 +31,8 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 		}
 	}
 
-	fmt.Fprintf(w, "[EXPNOTE GLOBAL]  goals=%d  unassigned_scenes=%d  proven_deltas=%d  active_deltas=%d\n",
-		len(activeGoals), len(unassigned), len(proven), activeDeltas)
+	fmt.Fprintf(w, "[EXPNOTE GLOBAL]  goals=%d  unassigned_scenes=%d  open_clues=%d  proven_deltas=%d  active_deltas=%d\n",
+		len(activeGoals), len(unassigned), len(openClues), len(proven), activeDeltas)
 	if st.ActiveGoal != "" {
 		fmt.Fprintf(w, "  默认目标: %s（在未绑定目录自动作为目标命令兜底；可用 expnote goal use none 清除）\n", st.GoalLabel(st.ActiveGoal))
 	}
@@ -145,6 +147,25 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 		}
 		if len(actives) > limit {
 			fmt.Fprintf(w, "  ... 其余 %d 条见 expnote delta\n", len(actives)-limit)
+		}
+	}
+
+	// 5. Recent open external clues available across goals
+	if len(openClues) > 0 {
+		fmt.Fprintf(w, "\n[OPEN CLUES (外部待消化论文线索 | %d)]\n", len(openClues))
+		limit := len(openClues)
+		if limit > 5 {
+			limit = 5
+		}
+		for _, c := range openClues[:limit] {
+			_, badge := clueStatusDisplay(st, c, "")
+			fmt.Fprintf(w, "  🔎 %s %s  [%s]\n", c.ID, truncate(c.Title, 56), badge)
+			if c.Mechanism != "" {
+				fmt.Fprintf(w, "      机制: %s\n", truncate(c.Mechanism, 96))
+			}
+		}
+		if len(openClues) > limit {
+			fmt.Fprintf(w, "  ... 其余 %d 条见 expnote clue --open\n", len(openClues)-limit)
 		}
 	}
 }
@@ -262,11 +283,34 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		}
 	}
 
-	// 4b. Cross-disciplinary provocation in wild mode (randomized per view for concurrent ideation)
+	// 4b. Cross-disciplinary provocation + external paper clue in wild mode (randomized per view for concurrent ideation)
 	if v.IsWild() {
-		fmt.Fprintf(w, "\n[WILD PROVOCATION (跨学科放飞挑衅)]\n")
+		fmt.Fprintf(w, "\n[WILD PROVOCATION (跨学科挑衅 × 外部论文线索)]\n")
 		fmt.Fprintf(w, "  ⚡ %s\n", v.WildProvocation())
+		if c := v.PickWildClue(); c != nil {
+			var meta []string
+			meta = append(meta, c.Source)
+			if c.Field != "" {
+				meta = append(meta, c.Field)
+			}
+			if c.Year > 0 {
+				meta = append(meta, fmt.Sprintf("%d", c.Year))
+			}
+			if c.FromClue != "" {
+				meta = append(meta, fmt.Sprintf("← %s of %s", clueRelLabel(c.Relation), c.FromClue))
+			}
+			fmt.Fprintf(w, "  🔎 外部火种 %s [%s]: %s\n", c.ID, strings.Join(meta, " | "), c.Title)
+			if c.Mechanism != "" {
+				fmt.Fprintf(w, "      核心机制: %s\n", truncate(c.Mechanism, 140))
+			}
+			fmt.Fprintf(w, "      (激发物种: expnote idea \"...\" --clues %s ... | 顺藤挖“论文的论文”: expnote scout --refs %s / --cited %s)\n", c.ID, c.ID, c.ID)
+		} else {
+			fmt.Fprintf(w, "  🔎 外部线索池当前为空：建议先捞一轮跨学科前沿论文或顺引文树挖“论文的论文” -> expnote scout \"关键词\" --cat q-bio.NC,cond-mat.dis-nn\n")
+		}
 	}
+
+	// 4c. External Clues attached to this goal
+	renderGoalCluesSection(w, v, opts)
 
 	// 5. Concrete Scenes / Phenomena anchoring this Goal
 	renderScenesSection(w, v, opts)
@@ -504,6 +548,9 @@ func renderIdeaRoute(w io.Writer, v *store.GoalView, r *store.Item) {
 	if len(r.UsesDeltas) > 0 {
 		fmt.Fprintf(w, "     ↳ 复用武器: %s\n", strings.Join(r.UsesDeltas, ", "))
 	}
+	if len(r.Clues) > 0 {
+		fmt.Fprintf(w, "     ↳ 外部线索: %s\n", strings.Join(r.Clues, ", "))
+	}
 }
 
 func renderLiveRoute(w io.Writer, v *store.GoalView, r *store.Item, opts RenderOptions) {
@@ -590,6 +637,9 @@ func renderLiveRoute(w io.Writer, v *store.GoalView, r *store.Item, opts RenderO
 	}
 	if len(r.UsesDeltas) > 0 {
 		fmt.Fprintf(w, "     ↳ 复用武器: %s\n", strings.Join(r.UsesDeltas, ", "))
+	}
+	if len(r.Clues) > 0 {
+		fmt.Fprintf(w, "     ↳ 外部线索: %s\n", strings.Join(r.Clues, ", "))
 	}
 	for _, sp := range r.Sparks {
 		if sp.Status == store.SparkOpen && sp.FromID != r.RevivedFrom {
@@ -743,6 +793,9 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 	}
 	if len(it.UsesDeltas) > 0 {
 		fmt.Fprintf(w, "  复用武器: %s\n", strings.Join(it.UsesDeltas, ", "))
+	}
+	if len(it.Clues) > 0 {
+		fmt.Fprintf(w, "  外部线索: %s\n", strings.Join(it.Clues, ", "))
 	}
 	if it.Lesson != "" {
 		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
@@ -1264,7 +1317,7 @@ func RenderAlphaList(w io.Writer, st *store.Store, filter string) {
 // RenderSearchHits renders cross-goal search results.
 func RenderSearchHits(w io.Writer, query string, hits []store.SearchHit) {
 	if len(hits) == 0 {
-		fmt.Fprintf(w, "(全局库中未找到包含 %q 的目标、路线、矛盾、场景或武器)\n", query)
+		fmt.Fprintf(w, "(全局库中未找到包含 %q 的目标、路线、矛盾、场景、武器或外部线索)\n", query)
 		return
 	}
 	fmt.Fprintf(w, "[SEARCH %q | %d 条匹配]\n", query, len(hits))
@@ -1273,6 +1326,395 @@ func RenderSearchHits(w io.Writer, query string, hits []store.SearchHit) {
 		if h.Snippet != "" && h.Snippet != h.Title && h.Snippet != h.ID {
 			fmt.Fprintf(w, "      命中: %s\n", truncate(h.Snippet, 90))
 		}
+	}
+}
+
+func clueRelLabel(rel string) string {
+	switch rel {
+	case store.ClueRelRef:
+		return "ref"
+	case store.ClueRelCitedBy:
+		return "cited_by"
+	case store.ClueRelRelated:
+		return "related"
+	case store.ClueRelSearch:
+		return "search"
+	default:
+		return "link"
+	}
+}
+
+func clueStatusDisplay(st *store.Store, c *store.Clue, scopedGoalID string) (string, string) {
+	var parts []string
+	parts = append(parts, c.Source)
+	if c.Field != "" {
+		parts = append(parts, c.Field)
+	}
+	if c.Year > 0 {
+		parts = append(parts, fmt.Sprintf("%d", c.Year))
+	}
+	if c.FromClue != "" {
+		parts = append(parts, fmt.Sprintf("← %s of %s", clueRelLabel(c.Relation), c.FromClue))
+	}
+	if scopedGoalID == "" {
+		if len(c.GoalIDs) == 0 {
+			parts = append(parts, "全局")
+		} else {
+			labels := make([]string, 0, len(c.GoalIDs))
+			for _, gid := range c.GoalIDs {
+				labels = append(labels, st.GoalLabel(gid))
+			}
+			parts = append(parts, strings.Join(labels, ","))
+		}
+	}
+	switch c.Status {
+	case store.ClueUsed:
+		usage := st.UsageForClue(c.ID, scopedGoalID)
+		allRoutes := append(append([]string{}, usage.LiveRoutes...), usage.ClosedRoutes...)
+		if len(allRoutes) > 0 {
+			parts = append(parts, "已激发:"+strings.Join(allRoutes, ","))
+		} else {
+			parts = append(parts, "已使用")
+		}
+		return "✓", strings.Join(parts, " | ")
+	case store.ClueDead:
+		parts = append(parts, "已排除/dead")
+		return "×", strings.Join(parts, " | ")
+	default:
+		parts = append(parts, "待消化")
+		return "🔎", strings.Join(parts, " | ")
+	}
+}
+
+func renderGoalCluesSection(w io.Writer, v *store.GoalView, opts RenderOptions) {
+	allClues := v.Store.CluesForGoal(v.Goal.ID)
+	if len(allClues) == 0 {
+		return
+	}
+	var openList, usedList, deadList []*store.Clue
+	for _, c := range allClues {
+		switch c.Status {
+		case store.ClueOpen:
+			openList = append(openList, c)
+		case store.ClueUsed:
+			usedList = append(usedList, c)
+		case store.ClueDead:
+			deadList = append(deadList, c)
+		}
+	}
+
+	var visible []*store.Clue
+	if opts.ExpandClosed {
+		visible = append(visible, openList...)
+		visible = append(visible, usedList...)
+		visible = append(visible, deadList...)
+	} else {
+		visible = append(visible, openList...)
+	}
+	if len(visible) == 0 {
+		return
+	}
+
+	fmt.Fprintf(w, "\n[EXTERNAL CLUES (本目标外部论文线索 | %d待消化/%d已用/%d已排)]\n", len(openList), len(usedList), len(deadList))
+	limit := len(visible)
+	if !opts.ExpandClosed && limit > 6 {
+		limit = 6
+	}
+	for _, c := range visible[:limit] {
+		glyph, badge := clueStatusDisplay(v.Store, c, v.Goal.ID)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, c.ID, truncate(c.Title, 64), badge)
+		if c.Mechanism != "" && (c.Status == store.ClueOpen || opts.ExpandClosed) {
+			mech := c.Mechanism
+			if !opts.ExpandClosed {
+				mech = truncate(mech, 120)
+			}
+			fmt.Fprintf(w, "      核心机制: %s\n", mech)
+		}
+		if c.Status == store.ClueDead && c.Note != "" && opts.ExpandClosed {
+			fmt.Fprintf(w, "      排除原因: %s\n", c.Note)
+		}
+	}
+	if len(visible) > limit {
+		fmt.Fprintf(w, "  ... 其余 %d 条待消化线索见 expnote clue --open\n", len(visible)-limit)
+	}
+}
+
+// RenderClueList prints external clues globally or scoped to goalID.
+func RenderClueList(w io.Writer, st *store.Store, scopedGoalID string, openOnly, includeDead bool) {
+	source := st.Clues
+	header := "EXTERNAL CLUES (全局外部线索池"
+	if scopedGoalID != "" {
+		source = st.CluesForGoal(scopedGoalID)
+		header = fmt.Sprintf("EXTERNAL CLUES (%s 外部论文线索", st.GoalLabel(scopedGoalID))
+	}
+	var list []*store.Clue
+	for _, c := range source {
+		if openOnly && c.Status != store.ClueOpen {
+			continue
+		}
+		if c.Status == store.ClueDead && !includeDead {
+			continue
+		}
+		list = append(list, c)
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(w, "(暂无外部线索；先用 expnote scout \"关键词\" [--cat q-bio.NC] 搜前沿论文，或 --refs/--cited 挖论文的论文，再用 expnote clue \"标题\" --source <id> --mech \"核心机制\" 录入)")
+		return
+	}
+	fmt.Fprintf(w, "[%s | %d)]\n", header, len(list))
+	for _, c := range list {
+		glyph, badge := clueStatusDisplay(st, c, scopedGoalID)
+		fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, c.ID, c.Title, badge)
+		if c.Mechanism != "" {
+			fmt.Fprintf(w, "      核心机制: %s\n", c.Mechanism)
+		}
+		if c.Note != "" {
+			label := "备注"
+			if c.Status == store.ClueDead {
+				label = "排除原因"
+			}
+			fmt.Fprintf(w, "      %s: %s\n", label, c.Note)
+		}
+	}
+}
+
+// RenderClueDetail prints full details, citation-walk lineage, and linked routes for a single Clue.
+func RenderClueDetail(w io.Writer, st *store.Store, c *store.Clue) {
+	_, badge := clueStatusDisplay(st, c, "")
+	fmt.Fprintf(w, "%s [外部论文/资料线索]: %s\n", c.ID, c.Title)
+	fmt.Fprintf(w, "  状态: %s\n", badge)
+	fmt.Fprintf(w, "  来源: %s\n", c.Source)
+	if c.Year > 0 {
+		fmt.Fprintf(w, "  年份: %d\n", c.Year)
+	}
+	if c.Field != "" {
+		fmt.Fprintf(w, "  领域: %s\n", c.Field)
+	}
+	if c.By != "" {
+		fmt.Fprintf(w, "  侦察者: %s\n", c.By)
+	}
+	if c.FromClue != "" {
+		parentTitle := ""
+		if p := st.FindClue(c.FromClue); p != nil {
+			parentTitle = "「" + truncate(p.Title, 52) + "」"
+		}
+		fmt.Fprintf(w, "  顺藤血缘: %s of %s%s\n", clueRelLabel(c.Relation), c.FromClue, parentTitle)
+	}
+	if c.Mechanism != "" {
+		fmt.Fprintf(w, "  核心机制: %s\n", c.Mechanism)
+	}
+	if c.Note != "" {
+		label := "备注"
+		if c.Status == store.ClueDead {
+			label = "排除原因"
+		}
+		fmt.Fprintf(w, "  %s: %s\n", label, c.Note)
+	}
+
+	children := st.ChildCluesOf(c.ID)
+	if len(children) > 0 {
+		fmt.Fprintf(w, "\n[CITATION WALK CHILDREN (由此顺藤挖出的论文 | %d)]\n", len(children))
+		for _, ch := range children {
+			glyph, cBadge := clueStatusDisplay(st, ch, "")
+			fmt.Fprintf(w, "  %s %s %s  [%s]\n", glyph, ch.ID, ch.Title, cBadge)
+		}
+	}
+
+	usage := st.UsageForClue(c.ID, "")
+	fmt.Fprintf(w, "\n[INSPIRED ROUTES]\n")
+	if len(usage.LiveRoutes) == 0 && len(usage.ClosedRoutes) == 0 {
+		fmt.Fprintf(w, "  (暂无路线关联该线索；立点子/路线可附 --clues %s)\n", c.ID)
+	} else {
+		if len(usage.LiveRoutes) > 0 {
+			fmt.Fprintf(w, "  在研/点子路线: %s\n", strings.Join(usage.LiveRoutes, ", "))
+		}
+		if len(usage.ClosedRoutes) > 0 {
+			fmt.Fprintf(w, "  历史已闭路线:  %s\n", strings.Join(usage.ClosedRoutes, ", "))
+		}
+	}
+
+	fmt.Fprintf(w, "\n[NEXT WALK]\n")
+	fmt.Fprintf(w, "  往回挖参考文献: expnote scout --refs %s [--sort cited|oldest|recent]\n", c.ID)
+	fmt.Fprintf(w, "  往前追施引文献: expnote scout --cited %s [--sort cited|recent]\n", c.ID)
+	fmt.Fprintf(w, "  横向跳相关文献: expnote scout --related %s\n", c.ID)
+}
+
+// ScoutRenderSpec configures rendering of `expnote scout` search or citation-walk lists.
+type ScoutRenderSpec struct {
+	Header       string
+	Seed         *scout.Paper
+	ParentClueID string
+	Relation     string
+	Papers       []scout.Paper
+	HideSeen     bool
+	ShowAbstract bool
+}
+
+// RenderScoutList renders arXiv search or OpenAlex citation-walk papers with automatic dedup badges.
+func RenderScoutList(w io.Writer, st *store.Store, spec ScoutRenderSpec) {
+	fmt.Fprintf(w, "[%s]\n", spec.Header)
+	if spec.Seed != nil {
+		seedLine := fmt.Sprintf("  种子论文: [%s", spec.Seed.Source)
+		if spec.ParentClueID != "" {
+			seedLine += " | " + spec.ParentClueID
+		}
+		if spec.Seed.Year > 0 {
+			seedLine += fmt.Sprintf(" | %d", spec.Seed.Year)
+		}
+		if spec.Seed.CitedBy >= 0 {
+			seedLine += fmt.Sprintf(" | 被引:%d", spec.Seed.CitedBy)
+		}
+		seedLine += "] " + spec.Seed.Title
+		fmt.Fprintln(w, seedLine)
+	}
+
+	shown := 0
+	hiddenSeen := 0
+	for _, p := range spec.Papers {
+		existing := st.FindClueMatchingSources(p.Aliases()...)
+		if existing != nil && spec.HideSeen {
+			hiddenSeen++
+			continue
+		}
+		shown++
+		var meta []string
+		meta = append(meta, p.Source)
+		if p.Published != "" {
+			meta = append(meta, p.Published)
+		} else if p.Year > 0 {
+			meta = append(meta, fmt.Sprintf("%d", p.Year))
+		}
+		if p.Field != "" {
+			meta = append(meta, truncate(p.Field, 32))
+		}
+		if p.CitedBy >= 0 {
+			meta = append(meta, fmt.Sprintf("被引:%d", p.CitedBy))
+		}
+		seenBadge := ""
+		if existing != nil {
+			switch existing.Status {
+			case store.ClueDead:
+				seenBadge = fmt.Sprintf("  [×已排除 %s: %s]", existing.ID, truncate(existing.Note, 36))
+			case store.ClueUsed:
+				seenBadge = fmt.Sprintf("  [✓已用 %s]", existing.ID)
+			default:
+				seenBadge = fmt.Sprintf("  [🔎已收录 %s]", existing.ID)
+			}
+		}
+		fmt.Fprintf(w, "\n  %d. %s%s\n", shown, p.Title, seenBadge)
+		fmt.Fprintf(w, "     [%s]\n", strings.Join(meta, " | "))
+		if len(p.Authors) > 0 {
+			auth := p.Authors
+			suffix := ""
+			if len(auth) > 3 {
+				auth = auth[:3]
+				suffix = " et al."
+			}
+			fmt.Fprintf(w, "     作者: %s%s\n", strings.Join(auth, ", "), suffix)
+		}
+		if p.Abstract != "" {
+			maxLen := 200
+			if spec.ShowAbstract {
+				maxLen = 600
+			}
+			fmt.Fprintf(w, "     摘要: %s\n", truncate(p.Abstract, maxLen))
+		}
+	}
+
+	if shown == 0 {
+		if hiddenSeen > 0 {
+			fmt.Fprintf(w, "\n  (返回的 %d 篇均已收录或已排除，已被 --hide-seen 过滤)\n", hiddenSeen)
+		} else {
+			fmt.Fprintf(w, "\n  (未检索到匹配论文；可尝试换更偏物理/生物/数学的基础词，或换 --cat 板块)\n")
+		}
+		return
+	}
+	if hiddenSeen > 0 {
+		fmt.Fprintf(w, "\n  (已自动隐藏 %d 篇本地已有记录的论文)\n", hiddenSeen)
+	}
+
+	fmt.Fprintf(w, "\n[NEXT STEPS]\n")
+	fromHint := ""
+	if spec.ParentClueID != "" {
+		fromHint = fmt.Sprintf(" --from %s --rel %s", spec.ParentClueID, clueRelLabel(spec.Relation))
+	} else if spec.Seed != nil && spec.Relation != "" && spec.Relation != store.ClueRelSearch {
+		fromHint = fmt.Sprintf(" --rel %s", clueRelLabel(spec.Relation))
+	}
+	fmt.Fprintf(w, "  深看某篇全文摘要与引文数: expnote scout <source>\n")
+	fmt.Fprintf(w, "  继续挖“论文的论文”:       expnote scout --refs <source> [--sort oldest|cited|recent] | --cited <source>\n")
+	fmt.Fprintf(w, "  提炼录入线索池:           expnote clue \"标题\" --source <source> --mech \"剥掉包装后的核心机制\"%s\n", fromHint)
+	fmt.Fprintf(w, "  确认水文标记防重:         expnote clue \"标题\" --source <source> --dead --reason \"排除原因\"\n")
+}
+
+// RenderScoutWorkDetail renders full metadata and abstract for a single resolved paper.
+func RenderScoutWorkDetail(w io.Writer, detail *scout.WorkDetail, existing *store.Clue) {
+	p := detail.Paper
+	fmt.Fprintf(w, "[SCOUT WORK] %s\n", p.Title)
+	fmt.Fprintf(w, "  来源: %s", p.Source)
+	if p.URL != "" {
+		fmt.Fprintf(w, "  (%s)", p.URL)
+	}
+	fmt.Fprintln(w)
+	if existing != nil {
+		fmt.Fprintf(w, "  本地记录: %s [%s]", existing.ID, existing.Status)
+		if existing.Mechanism != "" {
+			fmt.Fprintf(w, " | 机制: %s", existing.Mechanism)
+		} else if existing.Note != "" {
+			fmt.Fprintf(w, " | 说明: %s", existing.Note)
+		}
+		fmt.Fprintln(w)
+	}
+	var meta []string
+	if p.Published != "" {
+		meta = append(meta, "日期:"+p.Published)
+	} else if p.Year > 0 {
+		meta = append(meta, fmt.Sprintf("年份:%d", p.Year))
+	}
+	if p.Field != "" {
+		meta = append(meta, "领域:"+p.Field)
+	}
+	if p.CitedBy >= 0 {
+		meta = append(meta, fmt.Sprintf("被引:%d", p.CitedBy))
+	}
+	if p.RefCount >= 0 {
+		meta = append(meta, fmt.Sprintf("参考文献:%d", p.RefCount))
+	}
+	if p.RelCount >= 0 {
+		meta = append(meta, fmt.Sprintf("相关文献:%d", p.RelCount))
+	}
+	if len(meta) > 0 {
+		fmt.Fprintf(w, "  元信息: %s\n", strings.Join(meta, " | "))
+	}
+	if len(p.Authors) > 0 {
+		auth := p.Authors
+		suffix := ""
+		if len(auth) > 8 {
+			auth = auth[:8]
+			suffix = fmt.Sprintf(" 等 %d 人", len(p.Authors))
+		}
+		fmt.Fprintf(w, "  作者: %s%s\n", strings.Join(auth, ", "), suffix)
+	}
+	if detail.ArXivOnly {
+		fmt.Fprintf(w, "  提示: 该论文刚提交 arXiv，OpenAlex 尚未建完引文索引（摘要已直接从 arXiv 拉取）\n")
+	}
+	if p.Abstract != "" {
+		fmt.Fprintf(w, "\n[ABSTRACT]\n  %s\n", p.Abstract)
+	}
+	fmt.Fprintf(w, "\n[NEXT STEPS]\n")
+	if !detail.ArXivOnly {
+		fmt.Fprintf(w, "  往回挖参考文献: expnote scout --refs %s [--sort cited|oldest|recent]\n", p.Source)
+		fmt.Fprintf(w, "  往前追施引文献: expnote scout --cited %s [--sort cited|recent]\n", p.Source)
+		fmt.Fprintf(w, "  横向跳相关文献: expnote scout --related %s\n", p.Source)
+	}
+	if existing == nil {
+		extra := ""
+		if p.Year > 0 {
+			extra += fmt.Sprintf(" --year %d", p.Year)
+		}
+		if p.Field != "" {
+			extra += fmt.Sprintf(" --field %q", truncate(p.Field, 32))
+		}
+		fmt.Fprintf(w, "  录入线索池:     expnote clue %q --source %s%s --mech \"剥掉包装后的核心机制\"\n", truncate(p.Title, 80), p.Source, extra)
 	}
 }
 

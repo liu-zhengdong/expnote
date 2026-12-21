@@ -1,13 +1,13 @@
 ---
 name: expnote
-description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`，零外部依赖）维护科研路线总览与跨目标资产：按 `Global Store -> Goal (G#) + Scene (S#) + Delta (D#) -> Route (R#) -> Flaw (F#) -> Lesson` 统一管理多个研究目标、具体现实观察与任意会话随手记的全局灵感（`S#`）、技术路线、核心矛盾、排除死因与单轨全局正向武器库（`D#`，`active -> proven -> narrowed/retired`，跨目标直接复用），支持 `normal`（严审赛马）与 `wild`（纯跨学科癫狂求新）双模式切换、三阶轻门禁、Meta Method 预算引导，以及跨路线/跨目标火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、在任意目录或会话记录科研灵感、需要跨目标复用机制或抬头看全局路线与预算分配、或用户提到 `expnote` /「实验总览器」/「科研笔记」/「癫狂探索模式」时使用。普通单次功能开发与常规代码修复不触发。
+description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`，零外部依赖）维护科研路线总览与跨目标资产：按 `Global Store -> Goal (G#) + Scene (S#) + Delta (D#) + Clue (C#) -> Route (R#) -> Flaw (F#) -> Lesson` 统一管理多个研究目标、具体现实观察与任意会话随手记的全局灵感（`S#`）、外部前沿论文与引文漫步线索池（`C#` + 纯 Go `scout` 查 arXiv 与 OpenAlex「论文的论文」）、技术路线、核心矛盾、排除死因与单轨全局正向武器库（`D#`，`active -> proven -> narrowed/retired`，跨目标直接复用），支持 `normal`（严审赛马）与 `wild`（纯跨学科癫狂求新）双模式切换、三阶轻门禁、Meta Method 预算引导，以及跨路线/跨目标火花（`spark`）与防假火花试用期复活（`revive`）。当开展多轮科研探索、算法/模型架构实验、在任意目录或会话记录科研灵感、寻迹 arXiv 前沿论文与引文链、需要跨目标复用机制或抬头看全局路线与预算分配、或用户提到 `expnote` /「实验总览器」/「科研笔记」/「癫狂探索模式」时使用。普通单次功能开发与常规代码修复不触发。
 ---
 
 # expnote：独立全局多目标科研路线总览与预算引导
 
 `expnote` 是完全独立、零外部依赖的轻量 Go CLI（`~/.local/bin/expnote`），数据统一存储在全局单库 **`~/.expnote/store.json`**（支持 `EXPNOTE_HOME` / `-f` 覆写，内置 `flock` 并发安全写盘，与任何宿主工具或外部数据库解耦）。它不介入训练脚本执行，通过全局多目标指挥台、单目标一屏路线总览、轻门禁与预算提示对抗局部上下文的近因偏置。
 
-## 1. 核心心智模型：`Global Store -> Goal (G#) + Scene (S#) + Delta (D#) -> Route (R#) -> Flaw (F#) -> Lesson`
+## 1. 核心心智模型：`Global Store -> Goal (G#) + Scene (S#) + Delta (D#) + Clue (C#) -> Route (R#) -> Flaw (F#) -> Lesson`
 
 - **Goal (`G1`, `G2`... + slug)**：多个并行研究北极星目标，每个目标可绑定 `0 ~ N` 个项目目录（`0` 目录即纯想法目标）。在已绑定目录及其子目录里运行 `expnote` 自动聚焦对应目标；在任意未绑定目录运行 `expnote` 展示**全局多目标指挥台**（所有目标阶段/投入/告警、全局未归属灵感、`proven` 武器）。
 - **Scene (`S1`, `S2`... 具体场景与随手灵感)**：紧贴北极星的现实观察与期望涌现行为（`--obs` / `--expect`，也可只记一句话）。
@@ -19,6 +19,7 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
   - `proven`：经同预算受控实验打赢公开强基线后，执行 `expnote delta D# --prove --domain <领域> --beats "打赢的公开强基线" --gain "..." --scope "..." --code "..." [--key ALPHA-XXX]` 原地升级（严格校验必填门禁）；
   - `narrowed` / `retired`：在跨目标更严苛考场发现边界收缩时 `expnote delta D# --narrow --scope "..."`，失效或被替代时 `--retire "原因"`。
   - `expnote alpha [D#|KEY]` 随时查阅所有 `proven/narrowed` 实证武器与跨目标验证记录。
+- **Clue (`C1`, `C2`... 外部论文与引文顺藤线索池)**：不做重型文献库，只沉淀**剥掉包装后的可借外部机制**（`--source` 标准化 arXiv/DOI/OpenAlex/URL 自动防重，`--mech` 写一句话动力学原语，`--from C# --rel ref|cited_by|related` 记录“论文的论文”引文血缘；水文用 `--dead --reason "..."` 登记防重复读）。配合内置纯 Go `expnote scout` 直查 arXiv 前沿与 OpenAlex 引文图，为发散持续注入外部高熵火种；`idea` / `route` 用 `--clues C#` 溯源挂钩并自动推进 `open -> used`。
 - **Route (`R#`)、Baseline (`⛨ R#`)、Flaw (`F#`) 与 Lesson**：
   - 所有 `R#` / `F#` 全局 ID 唯一：在**任意目录/会话**下执行 `claim`、`unclaim`、`flaw --under R#`、`log R#`、`tag`、`spark`、`decide`、`show` 均自动定位所属目标，无需切目录或传 `-g`。
   - 总览默认将 **`[IN FLIGHT]`（并行推进中）** 与 **`[IDEA POOL]`（待验点子池）** 置顶，历史已封存标本/基线与死路教训默认精简展示摘要（`--all` 或 `show R#` 看完整原文）。
@@ -56,9 +57,16 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
 
 1. **反平庸乐高硬门禁（覆盖活跃路线与点子池）**：立活跃新物种或往点子池投喂想法（`expnote idea` / `route --candidate`）均强制填写 `--novelty`（剥掉现成模块名后真正新造了什么数学/物理计算动力学）与 `--taboo`（故意踩碎的主流教条），可选 `--hybrid "R1+R3"` 标明跨物种暴力杂交来源。
 2. **2 轮 S 档闪电验「3 条生命体征」（允许暂输 SOTA）**：单物种配额压至 `2` 轮 S 档，只验：①真活了（不 NaN/不坍缩/loss 真在学）②有反常识奇异信号 ③非换皮乐高。
-3. **奇异标本库与随机跨学科挑衅**：`2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬`）供跨物种杂交；没活或换皮立刻 `abandon` 速杀；总览无状态随机抽取 12 门跨学科放飞挑衅，避免并发发散会话撞到同一学科视角。
-4. **多话题并发分工（发散池 × 原子认领 × 互不连坐）**：
-   - **发散会话**：看 `expnote` 现状（`[IN FLIGHT]`、`[IDEA POOL]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
+3. **奇异标本库、双轨挑衅与外部论文寻迹（打破内部空转）**：
+   - `2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬`）供跨物种杂交；没活或换皮立刻 `abandon` 速杀；
+   - **三路外部寻迹（`expnote scout`）**：
+     1. **跨学科前沿直扫**：用物理/神经/动力系统基础词（而非 AI 顶会黑话）扫 arXiv 非纯 AI 板块，如 `expnote scout "synaptic plasticity" --cat q-bio.NC,cond-mat.dis-nn,nlin.AO`；
+     2. **顺藤摸瓜挖「论文的论文」**：对任意种子论文或已有 `C#`，用 `expnote scout --refs <id|C#> --sort oldest|cited|recent` 往回挖原始动力学根论文，用 `--cited <id|C#> --sort recent|cited` 往前追最新魔改与反驳，用 `--related <id|C#>` 横向跨题跳转；
+     3. **提炼沉淀防重**：看完摘要后，只把真正有奇异机制的浓缩录入 `expnote clue "标题" --source <id> --mech "核心动力学" [--from C# --rel ref]`；看完确认是水文/换皮乐高的直接 `--dead --reason "..."` 记账防重（后续 `scout` 自动亮 `[🔎已收录]` / `[×已排除]` 徽章，支持 `--hide-seen`）。
+   - **双轨挑衅与空想软提醒**：`wild` 总览的 `[WILD PROVOCATION]` 同时随机推送「12 门跨学科挑衅 × 待消化外部线索火种 `C#`」；若连续 `3` 个新物种未挂外部线索（`--clues`），`[WILD MODE]` 自动亮起外部熵源提醒（软引导不设硬门禁，保留纯第一性原理野路子）。
+4. **多话题并发分工（侦察 × 发散池 × 原子认领 × 互不连坐）**：
+   - **侦察会话**：专注 `expnote scout` 扫跨学科 arXiv + 顺 `--refs`/`--cited` 挖 1–2 跳，把高信噪比机制投喂进 `C#` 线索池（水文标 `dead` 防重）。
+   - **发散会话**：看 `expnote` 现状（`[IN FLIGHT]`、`[IDEA POOL]`、`[EXTERNAL CLUES]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." [--clues C#] --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
    - **实验会话**：先 `expnote claim <R#> --by <名> [--note "S档验活"]` 原子认领再写代码跑实验——在 `flock` 内防撞车，若刚被别的会话领走返回退出码 `2`（`ALREADY_CLAIMED`），换领其他点子或确认对方已停后 `--force` 接管；放弃可 `unclaim`（0 轮自动退回点子池）；`freeze` / `abandon` 自动释放认领。
    - **独立审校与互不连坐**：单条路线的触顶/连败/深度红灯仅拦自身支线，不连坐拦截其他并发路线或新点子；非认领人（如冷面证伪官）执行 `log` 不被硬拦，仅提示当前认领人。所有写入命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR`。
 5. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
@@ -95,11 +103,20 @@ expnote delta ["小武器名"] [--from R#] [--domain 领域] [--gain "..."] [--s
 expnote delta <D#|KEY> [--prove --domain ... --beats "..." --gain "..." --scope "..." --code "..." --key ALPHA-XXX] [--narrow --scope "..."] [--retire | --reopen]
 expnote alpha [D#|KEY|领域]               # 查看所有 proven/narrowed 跨目标实证武器与源码入口
 
+# 外部前沿论文寻迹与引文漫步（纯 Go 直连 arXiv + OpenAlex，自动标注已读防重）
+expnote scout "关键词" [--cat q-bio.NC,cond-mat.dis-nn,nlin.AO] [--sort recent|relevance] [-n 8] [--hide-seen]
+expnote scout <arxiv:...|doi:...|W...|C#>                        # 查看单篇论文摘要与引文数
+expnote scout --refs <id|C#> [--sort cited|oldest|recent] [-n 10]   # 往回挖参考文献（原始机理）
+expnote scout --cited <id|C#> [--sort cited|recent] [-n 10]         # 往前追施引文献（魔改/反驳）
+expnote scout --related <id|C#> [-n 10]                             # 横向跳相关文献
+expnote clue ["标题" --source <id> --mech "核心机制"] [--year 2026] [--field q-bio.NC] [--from C# --rel ref|cited_by|related] [--open|--all]
+expnote clue <C#> [--attach <goal> | --detach <goal> | --dead --reason "..." | --used | --reopen]
+
 # 多话题并发点子池、认领与路线/实验/决策（按全局 ID 自动定位目标，无需切目录）
-expnote [-g slug] idea "构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--scenes S1] [--deltas D1] [--tag potential|interesting --why "..."] [--by 名称]
+expnote [-g slug] idea "构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--clues C1] [--scenes S1] [--deltas D1] [--tag potential|interesting --why "..."] [--by 名称]
 expnote claim <R#|F#> --by <名称> [--note "验证目标"] [--breaks "..."] [--force]
 expnote unclaim <R#|F#> [--by <名称>] [--force]
-expnote [-g slug] route "构想" [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--tag potential|interesting --why "..."] [--by 名称] [--candidate]
+expnote [-g slug] route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--tag potential|interesting --why "..."] [--by 名称] [--candidate]
 expnote [-g slug] mode [normal|wild]
 expnote [-g slug] audit --invariants "..." --bottleneck "..." [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--by 名称] [--no-focus]
@@ -109,7 +126,7 @@ expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]
 expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."] [--by 名称]
 
 # 跨目标详情、搜索与旧数据迁移
-expnote show <G#|slug|R#|F#|S#|D#|KEY>
+expnote show <G#|slug|R#|F#|S#|D#|C#|KEY>
 expnote search <关键词>
 expnote import <old/.expnote.json> [--slug name] [--dir path]
 expnote import --deltas-json <deltas.json>

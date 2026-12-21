@@ -471,6 +471,7 @@ type MergeGoalResult struct {
 	FrozenRoutes  int
 	MovedScenes   int
 	MovedDeltas   int
+	MovedClues    int
 	MergedDirs    int
 	MovedDecision int
 	MovedAudits   int
@@ -574,6 +575,28 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 			d.UpdatedAt = now
 			res.MovedDeltas++
 		}
+	}
+
+	// 3b. Re-link Clues pointing to src -> dst (deduplicated).
+	for _, c := range st.Clues {
+		if !containsID(c.GoalIDs, src.ID) {
+			continue
+		}
+		var next []string
+		for _, gid := range c.GoalIDs {
+			if strings.EqualFold(gid, src.ID) {
+				if !containsID(next, dst.ID) {
+					next = append(next, dst.ID)
+				}
+				continue
+			}
+			if !containsID(next, gid) {
+				next = append(next, gid)
+			}
+		}
+		c.GoalIDs = next
+		c.UpdatedAt = now
+		res.MovedClues++
 	}
 
 	// 4. Merge bound directories (deduplicated).
@@ -709,6 +732,26 @@ func (st *Store) Search(query string) []SearchHit {
 				GoalRef: ref,
 				Status:  sc.Status,
 				Title:   sc.Title,
+				Snippet: snip,
+			})
+		}
+	}
+	for _, c := range st.Clues {
+		if snip, ok := match(c.ID, c.Source, c.Title, c.Field, c.Mechanism, c.Note, c.FromClue); ok {
+			ref := "全局"
+			if len(c.GoalIDs) > 0 {
+				labels := make([]string, 0, len(c.GoalIDs))
+				for _, gid := range c.GoalIDs {
+					labels = append(labels, st.GoalLabel(gid))
+				}
+				ref = strings.Join(labels, ",")
+			}
+			hits = append(hits, SearchHit{
+				Kind:    "clue",
+				ID:      c.ID,
+				GoalRef: ref,
+				Status:  c.Status,
+				Title:   c.Title,
 				Snippet: snip,
 			})
 		}

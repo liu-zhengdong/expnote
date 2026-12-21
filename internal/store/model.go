@@ -12,6 +12,7 @@ const (
 	DefaultWildRouteRuns     = 2
 	DefaultMaxParadigmRoutes = 3
 	DefaultStalePotential    = 5
+	DefaultMaxInternalStreak = 3
 	MaxContinueBudget        = 5
 	DefaultReviveBudget      = 1
 	MaxReviveBudget          = 2
@@ -97,6 +98,21 @@ const (
 	DeltaRetired  = "retired"  // Superseded or disproved under stricter tests
 )
 
+// Clue statuses (external paper / citation-walk research sparks).
+const (
+	ClueOpen = "open" // Distilled external mechanism waiting to inspire a route/species
+	ClueUsed = "used" // Already linked/used by at least one route
+	ClueDead = "dead" // Inspected and ruled out as hype/irrelevant/dead-end (dedup guard)
+)
+
+// Clue discovery relations (tracking "paper of a paper" citation lineage).
+const (
+	ClueRelSearch  = "search"
+	ClueRelRef     = "ref"
+	ClueRelCitedBy = "cited_by"
+	ClueRelRelated = "related"
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -127,10 +143,12 @@ type Store struct {
 	NextFSeq   int       `json:"next_f_seq"`
 	NextSSeq   int       `json:"next_s_seq"`
 	NextDSeq   int       `json:"next_d_seq"`
+	NextCSeq   int       `json:"next_c_seq,omitempty"`
 	ActiveGoal string    `json:"active_goal,omitempty"` // Optional default goal ID when cwd is unbound
 	Goals      []*Goal   `json:"goals"`
 	Scenes     []*Scene  `json:"scenes,omitempty"`
 	Deltas     []*Delta  `json:"deltas,omitempty"`
+	Clues      []*Clue   `json:"clues,omitempty"`
 	Items      []*Item   `json:"items"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -191,6 +209,25 @@ type Delta struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
+// Clue records a distilled external research clue (arXiv paper, citation-walk discovery,
+// repo, classic paper, etc.) with canonical source deduplication and "paper of a paper" lineage.
+type Clue struct {
+	ID        string    `json:"id"`                  // C1, C2...
+	GoalIDs   []string  `json:"goal_ids,omitempty"`  // Empty => unassigned global clue
+	Source    string    `json:"source"`              // Canonical source key: arxiv:2501.00663, doi:10.xxxx, openalex:W..., or URL
+	Title     string    `json:"title"`               // Paper / reference title
+	Year      int       `json:"year,omitempty"`      // Publication year
+	Field     string    `json:"field,omitempty"`     // Discipline / arXiv category / OpenAlex topic
+	Mechanism string    `json:"mechanism,omitempty"` // Distilled core mechanism stripped of hype
+	FromClue  string    `json:"from_clue,omitempty"` // Parent Clue ID (C#) when discovered via citation walk
+	Relation  string    `json:"relation,omitempty"`  // "search" | "ref" | "cited_by" | "related"
+	Status    string    `json:"status"`              // "open" | "used" | "dead"
+	Note      string    `json:"note,omitempty"`      // Extra note or dead reason
+	By        string    `json:"by,omitempty"`        // Actor who scouted/added this clue
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // PremiseAudit records the physical code/weight invariants shared across consecutive
 // closed routes of a Goal.
 type PremiseAudit struct {
@@ -218,6 +255,7 @@ type Item struct {
 	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
 	Scenes         []string  `json:"scenes,omitempty"`     // Optional: Scene IDs (S1, S2...) this route targets
 	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
+	Clues          []string  `json:"clues,omitempty"`      // Optional: external Clue IDs (C1, C2...) inspiring this route
 	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze
 	ProposedBy     string     `json:"proposed_by,omitempty"` // Optional actor who proposed this route/flaw
 	Owner          string     `json:"owner,omitempty"`       // Active claimant/owner running this route/flaw

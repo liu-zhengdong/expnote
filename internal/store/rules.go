@@ -421,6 +421,7 @@ type AddRouteOptions struct {
 	Hybrid    string
 	Scenes    string
 	Deltas    string
+	Clues     string
 	Tag       string
 	TagWhy    string
 	By        string
@@ -456,6 +457,10 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		return nil, err
 	}
 	usesDeltas, err := v.Store.ParseDeltaIDs(opts.Deltas)
+	if err != nil {
+		return nil, err
+	}
+	clues, err := v.Store.ParseClueIDs(opts.Clues)
 	if err != nil {
 		return nil, err
 	}
@@ -508,6 +513,7 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Hybrid:         hybrid,
 		Scenes:         scenes,
 		UsesDeltas:     usesDeltas,
+		Clues:          clues,
 		ProposedBy:     by,
 		Status:         status,
 		Tag:            tag,
@@ -529,6 +535,24 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		if sc := v.Store.FindScene(sid); sc != nil && !containsID(sc.GoalIDs, v.Goal.ID) {
 			sc.GoalIDs = append(sc.GoalIDs, v.Goal.ID)
 			sc.UpdatedAt = now
+		}
+	}
+
+	// Automatically attach referenced external clues to this goal and mark open clues as used.
+	for _, cid := range clues {
+		if c := v.Store.FindClue(cid); c != nil {
+			changed := false
+			if !containsID(c.GoalIDs, v.Goal.ID) {
+				c.GoalIDs = append(c.GoalIDs, v.Goal.ID)
+				changed = true
+			}
+			if c.Status == ClueOpen {
+				c.Status = ClueUsed
+				changed = true
+			}
+			if changed {
+				c.UpdatedAt = now
+			}
 		}
 	}
 
@@ -1188,6 +1212,14 @@ func (v *GoalView) BudgetHints() []string {
 		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！允许第一版总分暂输十年 SOTA，只验三条生命体征：①真活了(不NaN/不坍缩/loss真降) ②有反常识奇异信号 ③非换皮乐高。活且怪则 freeze 收进奇异标本库或用 --hybrid 跨物种暴力杂交，没活速杀！", v.EffectiveMaxRouteRuns()))
 		if ideaCount > 0 {
 			hints = append(hints, fmt.Sprintf("多话题并发协作：当前点子池有 %d 个待验新物种——发散会话用 expnote idea 持续投喂，实验会话先 expnote claim <R#> --by <名> 认领再开跑，避免撞车。", ideaCount))
+		}
+		if streak := v.WildInternalStreak(); streak >= DefaultMaxInternalStreak {
+			openCount := len(v.Store.OpenCluesForGoal(v.Goal.ID))
+			if openCount > 0 {
+				hints = append(hints, fmt.Sprintf("外部熵源提醒：最近连续 %d 个新物种均未挂外部论文线索（全靠内部脑内发散），谨防近亲繁殖！当前线索池有 %d 条待消化线索，建议参考下方 [EXTERNAL CLUES] 或用 expnote scout --refs/--cited 顺藤摸瓜后再立新物种（idea --clues C#）。", streak, openCount))
+			} else {
+				hints = append(hints, fmt.Sprintf("外部熵源提醒：最近连续 %d 个新物种均未挂外部论文线索（全靠内部脑内发散），谨防近亲繁殖！建议先用 expnote scout \"关键词\" --cat q-bio.NC,cond-mat.dis-nn 扫一轮跨学科前沿论文并沿 --refs/--cited 挖“论文的论文”。", streak))
+			}
 		}
 		hints = append(hints, "冷面证伪官(codex)在 WILD 模式下禁止因“总分暂输 SOTA”枪毙新物种，专门负责扒皮假创新/换皮乐高与查泄漏/NaN；孵出真异端标本后用 expnote mode normal 切回严审打榜。")
 	case PhaseExplore:

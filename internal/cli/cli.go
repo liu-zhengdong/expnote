@@ -52,6 +52,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdScene(gf, subArgs, stdout, stderr)
 	case "delta", "deltas":
 		return cmdDelta(gf, subArgs, stdout, stderr)
+	case "clue", "clues":
+		return cmdClue(gf, subArgs, stdout, stderr)
+	case "scout":
+		return cmdScout(gf, subArgs, stdout, stderr)
 	case "route":
 		return cmdRoute(gf, subArgs, stdout, stderr)
 	case "idea", "ideas":
@@ -528,9 +532,9 @@ func cmdGoal(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "错误: %v\n", err)
 			return ExitError
 		}
-		fmt.Fprintf(stdout, "已将目标 %s·%s 合并至 %s (迁移路线:%d, 封存历史活跃:%d, 矛盾:%d, 场景:%d, 武器:%d, 绑定目录:+%d)\n",
+		fmt.Fprintf(stdout, "已将目标 %s·%s 合并至 %s (迁移路线:%d, 封存历史活跃:%d, 矛盾:%d, 场景:%d, 武器:%d, 线索:%d, 绑定目录:+%d)\n",
 			res.SourceID, res.SourceSlug, st.GoalLabel(res.Target.ID),
-			res.MovedRoutes, res.FrozenRoutes, res.MovedFlaws, res.MovedScenes, res.MovedDeltas, res.MergedDirs)
+			res.MovedRoutes, res.FrozenRoutes, res.MovedFlaws, res.MovedScenes, res.MovedDeltas, res.MovedClues, res.MergedDirs)
 		return ExitOK
 
 	default:
@@ -641,6 +645,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3）")
 	scenes := fs.String("scenes", "", "瞄准的全局具体场景 ID（逗号分隔，如 S1,S2；未归属场景将自动关联本目标）")
 	deltas := fs.String("deltas", "", "复用的全局正向武器 ID 或代号（逗号分隔，如 D1,D2）")
+	clues := fs.String("clues", "", "启发该路线的外部论文/资料线索 ID（逗号分隔，如 C1,C3；将自动归属本目标并标为已用）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	by := fs.String("by", "", "提出者/执行者名称（省略时自动读环境变量 EXPNOTE_ACTOR）")
@@ -650,7 +655,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "deltas": true, "tag": true, "why": true, "by": true, "note": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "deltas": true, "clues": true, "tag": true, "why": true, "by": true, "note": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -658,9 +663,9 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if title == "" {
 		if defaultCandidate {
-			fmt.Fprintln(stderr, "用法: expnote [-g goal] idea \"疯狂构想/备选点子\" [--novelty \"...\" --taboo \"...\"] [--hybrid \"R1+R3\"] [--scenes S1] [--deltas D1] [--tag potential --why \"...\"] [--by 名称]")
+			fmt.Fprintln(stderr, "用法: expnote [-g goal] idea \"疯狂构想/备选点子\" [--novelty \"...\" --taboo \"...\"] [--hybrid \"R1+R3\"] [--clues C1] [--scenes S1] [--deltas D1] [--tag potential --why \"...\"] [--by 名称]")
 		} else {
-			fmt.Fprintln(stderr, "用法: expnote [-g goal] route \"技术路线构想\" [--scenes S1,S2] [--deltas D1,D2] [--solves \"...\"] [--e2e \"...\"] [--ceiling \"...\"] [--by 名称] [--candidate]")
+			fmt.Fprintln(stderr, "用法: expnote [-g goal] route \"技术路线构想\" [--clues C1] [--scenes S1,S2] [--deltas D1,D2] [--solves \"...\"] [--e2e \"...\"] [--ceiling \"...\"] [--by 名称] [--candidate]")
 		}
 		return ExitError
 	}
@@ -691,6 +696,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 			Hybrid:    *hybrid,
 			Scenes:    *scenes,
 			Deltas:    *deltas,
+			Clues:     *clues,
 			Tag:       *tag,
 			TagWhy:    *why,
 			By:        actor,
@@ -1168,6 +1174,9 @@ func cmdMode(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "当前模式 (%s): %s（切换命令: expnote mode wild | expnote mode normal）\n", v.Store.GoalLabel(v.Goal.ID), v.EffectiveMode())
 		if v.IsWild() {
 			fmt.Fprintf(stdout, "⚡ 当前跨学科挑衅: %s\n", v.WildProvocation())
+			if c := v.PickWildClue(); c != nil {
+				fmt.Fprintf(stdout, "🔎 外部论文火种 %s [%s]: %s -> %s\n", c.ID, c.Source, c.Title, c.Mechanism)
+			}
 		}
 		return ExitOK
 	}
@@ -1770,7 +1779,7 @@ func cmdDelta(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 
 func cmdShow(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote show <G#|slug|R#|F#|S#|D#|KEY>")
+		fmt.Fprintln(stderr, "用法: expnote show <G#|slug|R#|F#|S#|D#|C#|KEY>")
 		return ExitError
 	}
 	_, st, err := loadStoreReadOnly(gf)
@@ -1791,11 +1800,15 @@ func cmdShow(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		RenderDeltaDetail(stdout, st, d)
 		return ExitOK
 	}
+	if c := st.FindClue(ref); c != nil {
+		RenderClueDetail(stdout, st, c)
+		return ExitOK
+	}
 	if v, it, iErr := st.ViewForItem(ref); iErr == nil {
 		RenderItemDetail(stdout, v, it)
 		return ExitOK
 	}
-	fmt.Fprintf(stderr, "错误: 全局库中未找到目标、路线、矛盾、场景或武器 %q\n", ref)
+	fmt.Fprintf(stderr, "错误: 全局库中未找到目标、路线、矛盾、场景、武器或线索 %q\n", ref)
 	return ExitError
 }
 
@@ -1907,7 +1920,7 @@ func handleRuleError(err error, v *store.GoalView, stdout, stderr io.Writer) int
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `expnote - 独立全局多目标科研路线总览笔记本 CLI（默认库: ~/.expnote/store.json）
 
-模型: Global Store -> Goal(G#) + Scene(S#) + Delta(D#) -> Route(R#) -> Flaw(F#) -> Lesson
+模型: Global Store -> Goal(G#) + Scene(S#) + Delta(D#) + Clue(C#) -> Route(R#) -> Flaw(F#) -> Lesson
 
 全局标志（可置于任意位置）:
   -g, --goal <G#|slug>  显式指定目标（否则按当前目录自动匹配）
@@ -1938,12 +1951,20 @@ func printHelp(w io.Writer) {
   expnote delta <D#|KEY> [--prove --domain ... --beats "..." --gain "..." --scope "..." --code "..."] [--narrow --scope "..."] [--retire | --reopen]
   expnote alpha [D#|KEY|领域]               查看所有已实证胜过公开强基线的 proven/narrowed 武器
 
-  expnote idea "点子构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--scenes S1] [--deltas D1] [--by 名称]
+  expnote scout "关键词" [--cat q-bio.NC,cond-mat.dis-nn] [--sort recent|relevance] [-n 8]
+                        纯 Go 直连 arXiv 搜前沿论文，自动标注本地已收录/已排除的 C# 防重
+  expnote scout --refs|--cited|--related <arxiv:...|doi:...|W...|C#> [--sort cited|recent|oldest] [-n 10]
+                        顺着引文图挖“论文的论文”（往回挖原始机理 / 往前追魔改与反驳 / 横向跳相关）
+  expnote scout <arxiv:...|doi:...|W...|C#> 查看单篇论文摘要与引文数
+  expnote clue ["标题" --source <id> --mech "核心机制"] [--from C# --rel ref|cited_by|related] [--open|--all]
+                        沉淀提炼后的外部线索池 C#（支持 --dead --reason "..." 防重、--attach/--reopen）
+
+  expnote idea "点子构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--clues C1] [--scenes S1] [--deltas D1] [--by 名称]
                         多话题并发发散：往待验点子池 [IDEA POOL] 投喂新物种/备选路线（等价 route --candidate）
   expnote claim <R#|F#> --by <名称> [--note "验证目标"] [--force]
                         原子认领路线进入 [IN FLIGHT] 开跑（已被人领走时返回退出码 2 防撞车，--force 可接管）
   expnote unclaim <R#|F#> [--by <名称>] [--force]   释放认领（0 轮路线自动退回 [IDEA POOL]）
-  expnote route "构想" [--scenes S1] [--deltas D1] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--breaks "..."] [--novelty "..." --taboo "..."] [--by 名称] [--candidate]
+  expnote route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--breaks "..."] [--novelty "..." --taboo "..."] [--by 名称] [--candidate]
   expnote flaw "矛盾" --under <R#|F#> [--by 名称]    按全局 ID 自动定位目标，无需切目录
   expnote log <R#|F#> "结果" --effect support|refute|inconclusive [--cost S|M|L] [--by 名称] [--scenes S1] [--emerges S1] [--sparks R#] [--resolve]
   expnote tag <R#|F#> <potential|interesting|none> --why "..."
@@ -1955,9 +1976,10 @@ func printHelp(w io.Writer) {
 环境变量:
   EXPNOTE_ACTOR         默认成员/会话名（自动填充 --by，不耦合任何宿主工具）
   EXPNOTE_HOME / EXPNOTE_FILE  覆写全局存储目录或文件路径
+  OPENALEX_API_KEY      可选：OpenAlex 免费个人 Key（不设也可免 Key 直用）
 
-  expnote show <G#|slug|R#|F#|S#|D#|KEY>    全局直查任意对象详情
-  expnote search <关键词>                   跨全部目标搜路线、教训、场景与武器
+  expnote show <G#|slug|R#|F#|S#|D#|C#|KEY> 全局直查任意对象详情
+  expnote search <关键词>                   跨全部目标搜路线、教训、场景、武器与外部线索
   expnote import <old/.expnote.json> [--slug name] [--dir path]
   expnote import --deltas-json <deltas.json>
 

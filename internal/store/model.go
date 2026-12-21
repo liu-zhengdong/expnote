@@ -9,8 +9,9 @@ const (
 	DefaultMaxDepth          = 3
 	DefaultMaxStall          = 3
 	DefaultMaxRouteRuns      = 4
-	DefaultWildRouteRuns     = 2
-	DefaultMaxParadigmRoutes = 3
+	DefaultWildRouteRuns      = 2
+	DefaultWildConvergenceCap = 6
+	DefaultMaxParadigmRoutes  = 3
 	DefaultStalePotential    = 5
 	DefaultMaxInternalStreak = 3
 	MaxContinueBudget        = 5
@@ -113,6 +114,14 @@ const (
 	ClueRelRelated = "related"
 )
 
+// Milestone stages (North Star progress pillars).
+const (
+	MilestoneOpen      = "open"      // Not yet verified
+	MilestonePrimitive = "primitive" // Local/S-tier primitive verified
+	MilestoneEndToEnd  = "e2e"       // End-to-end complex flow verified
+	MilestoneBeaten    = "beaten"    // Beats public strong baseline under controlled budget
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -124,12 +133,13 @@ const (
 )
 
 type Config struct {
-	MaxDepth          int `json:"max_depth"`
-	MaxStall          int `json:"max_stall"`
-	MaxRouteRuns      int `json:"max_route_runs"`
-	WildRouteRuns     int `json:"wild_route_runs,omitempty"`
-	MaxParadigmRoutes int `json:"max_paradigm_routes"`
-	StalePotential    int `json:"stale_potential"`
+	MaxDepth           int `json:"max_depth"`
+	MaxStall           int `json:"max_stall"`
+	MaxRouteRuns       int `json:"max_route_runs"`
+	WildRouteRuns      int `json:"wild_route_runs,omitempty"`
+	WildConvergenceCap int `json:"wild_convergence_cap,omitempty"`
+	MaxParadigmRoutes  int `json:"max_paradigm_routes"`
+	StalePotential     int `json:"stale_potential"`
 }
 
 // Store is the single unified global expnote repository (`~/.expnote/store.json`).
@@ -142,11 +152,13 @@ type Store struct {
 	NextRSeq   int       `json:"next_r_seq"`
 	NextFSeq   int       `json:"next_f_seq"`
 	NextSSeq   int       `json:"next_s_seq"`
-	NextDSeq   int       `json:"next_d_seq"`
-	NextCSeq   int       `json:"next_c_seq,omitempty"`
-	ActiveGoal string    `json:"active_goal,omitempty"` // Optional default goal ID when cwd is unbound
-	Goals      []*Goal   `json:"goals"`
-	Scenes     []*Scene  `json:"scenes,omitempty"`
+	NextDSeq   int          `json:"next_d_seq"`
+	NextCSeq   int          `json:"next_c_seq,omitempty"`
+	NextMSeq   int          `json:"next_m_seq,omitempty"`
+	ActiveGoal string       `json:"active_goal,omitempty"` // Optional default goal ID when cwd is unbound
+	Goals      []*Goal      `json:"goals"`
+	Milestones []*Milestone `json:"milestones,omitempty"`
+	Scenes     []*Scene     `json:"scenes,omitempty"`
 	Deltas     []*Delta  `json:"deltas,omitempty"`
 	Clues      []*Clue   `json:"clues,omitempty"`
 	Items      []*Item   `json:"items"`
@@ -171,6 +183,22 @@ type Goal struct {
 	PremiseAudits []*PremiseAudit `json:"premise_audits,omitempty"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// Milestone tracks an explicit North Star capability pillar for a Goal so
+// exploration progress toward the final objective stays visible separately from raw run counts.
+type Milestone struct {
+	ID         string    `json:"id"`                    // M1, M2...
+	GoalID     string    `json:"goal_id"`               // Owning Goal ID (G#)
+	Title      string    `json:"title"`                 // Short pillar name
+	Criterion  string    `json:"criterion,omitempty"`   // Objective pass bar / evaluation standard
+	Stage      string    `json:"stage"`                 // "open" | "primitive" | "e2e" | "beaten"
+	ChampionID string    `json:"champion_id,omitempty"` // Current best specimen/route ID (R#)
+	Metric     string    `json:"metric,omitempty"`      // Key measured metric summary of Champion
+	Gap        string    `json:"gap,omitempty"`         // Main remaining blocker to next stage
+	UpdatedRun int       `json:"updated_run,omitempty"` // Goal.TotalRuns when stage or champion last advanced
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Scene records a concrete real-world phenomenon, target emergent behavior, or stray
@@ -253,8 +281,9 @@ type Item struct {
 	Novelty        string    `json:"novelty,omitempty"`    // For wild Route: genuinely new dynamics/mechanism invented
 	Taboo          string    `json:"taboo,omitempty"`      // For wild Route: mainstream dogma intentionally broken
 	Hybrid         string    `json:"hybrid,omitempty"`     // Optional: cross-species hybrid sources (e.g. "R1+R3")
-	Scenes         []string  `json:"scenes,omitempty"`     // Optional: Scene IDs (S1, S2...) this route targets
-	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
+	Scenes         []string   `json:"scenes,omitempty"`      // Optional: Scene IDs (S1, S2...) this route targets
+	Targets        []string   `json:"targets,omitempty"`     // Optional: North Star Milestone IDs (M1, M2...) this route aims to advance
+	UsesDeltas     []string   `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
 	Clues          []string  `json:"clues,omitempty"`      // Optional: external Clue IDs (C1, C2...) inspiring this route
 	Lesson         string     `json:"lesson,omitempty"`      // Required on abandon/freeze
 	Positive       string     `json:"positive,omitempty"`    // Structured positive empirical evidence / vital signs
@@ -297,8 +326,9 @@ type Run struct {
 	Cost      string    `json:"cost,omitempty"` // "S" | "M" | "L" (empty treated as "S")
 	Resolved  bool      `json:"resolved,omitempty"`
 	Scenes    []string  `json:"scenes,omitempty"`  // Optional scene IDs probed in this run
-	Emerges   []string  `json:"emerges,omitempty"` // Optional scene IDs verified as emerged in this run
-	Fails     []string  `json:"fails,omitempty"`   // Optional scene IDs verified as failed/falsified in this run
+	Emerges   []string  `json:"emerges,omitempty"`  // Optional scene IDs verified as emerged in this run
+	Fails     []string  `json:"fails,omitempty"`    // Optional scene IDs verified as failed/falsified in this run
+	Advances  []string  `json:"advances,omitempty"` // Optional North Star Milestone IDs advanced in this run
 	CreatedAt time.Time `json:"created_at"`
 }
 

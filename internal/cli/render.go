@@ -228,6 +228,24 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 		fmt.Fprintf(w, "  dirs=%s\n", strings.Join(shortDirs, ", "))
 	}
 
+	// 0. North Star Milestones (top-level progress toward actual Goal objective)
+	if milestones := v.Store.MilestonesForGoal(g.ID); len(milestones) > 0 {
+		fmt.Fprintf(w, "\n[NORTH STAR PROGRESS (北极星支柱进度 | %d)]\n", len(milestones))
+		for _, m := range milestones {
+			champ := "无保持者"
+			if m.ChampionID != "" {
+				champ = "Champion:" + m.ChampionID
+			}
+			fmt.Fprintf(w, "  %s %s %s  [%s | %s]\n", milestoneStageBar(m.Stage), m.ID, m.Title, milestoneStageLabel(m.Stage), champ)
+			if m.Metric != "" {
+				fmt.Fprintf(w, "      实测: %s\n", truncate(m.Metric, 120))
+			}
+			if m.Gap != "" {
+				fmt.Fprintf(w, "      缺口: %s\n", truncate(m.Gap, 120))
+			}
+		}
+	}
+
 	// 1. Concurrent In-Flight Lanes (top priority for multi-topic collaboration)
 	fmt.Fprintf(w, "\n[IN FLIGHT (并行推进中 | %d)]\n", len(activeLanes))
 	if len(activeLanes) == 0 {
@@ -790,6 +808,9 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 	}
 	if len(it.Scenes) > 0 {
 		fmt.Fprintf(w, "  目标场景: %s\n", strings.Join(it.Scenes, ", "))
+	}
+	if len(it.Targets) > 0 {
+		fmt.Fprintf(w, "  冲刺支柱: %s\n", strings.Join(it.Targets, ", "))
 	}
 	if len(it.UsesDeltas) > 0 {
 		fmt.Fprintf(w, "  复用武器: %s\n", strings.Join(it.UsesDeltas, ", "))

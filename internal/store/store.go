@@ -57,9 +57,10 @@ func cleanAbsPath(p string) (string, error) {
 func NewStore() *Store {
 	now := time.Now().UTC()
 	return &Store{
-		Version:   CurrentVersion,
-		Goals:     []*Goal{},
-		Scenes:    []*Scene{},
+		Version:    CurrentVersion,
+		Goals:      []*Goal{},
+		Milestones: []*Milestone{},
+		Scenes:     []*Scene{},
 		Deltas:    []*Delta{},
 		Clues:     []*Clue{},
 		Items:     []*Item{},
@@ -115,6 +116,9 @@ func normalizeStore(st *Store) {
 	}
 	if st.Goals == nil {
 		st.Goals = []*Goal{}
+	}
+	if st.Milestones == nil {
+		st.Milestones = []*Milestone{}
 	}
 	if st.Scenes == nil {
 		st.Scenes = []*Scene{}
@@ -173,6 +177,14 @@ func normalizeStore(st *Store) {
 			st.NextCSeq = n
 		}
 	}
+	for _, m := range st.Milestones {
+		if m.Stage == "" {
+			m.Stage = MilestoneOpen
+		}
+		if n := parseIDSeq(m.ID, 'M'); n > st.NextMSeq {
+			st.NextMSeq = n
+		}
+	}
 }
 
 func normalizeConfig(cfg *Config) {
@@ -187,6 +199,9 @@ func normalizeConfig(cfg *Config) {
 	}
 	if cfg.WildRouteRuns <= 0 {
 		cfg.WildRouteRuns = DefaultWildRouteRuns
+	}
+	if cfg.WildConvergenceCap <= 0 {
+		cfg.WildConvergenceCap = DefaultWildConvergenceCap
 	}
 	if cfg.MaxParadigmRoutes <= 0 {
 		cfg.MaxParadigmRoutes = DefaultMaxParadigmRoutes

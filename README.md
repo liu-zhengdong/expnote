@@ -28,10 +28,11 @@
    - `log` 支持 `--cost S|M|L`（默认 `S`），自动推断所处阶段（`0->1 找范式期` / `1->10 突破放大期` / `撞墙复审期` / `WILD`）并输出 `[BUDGET HINT]`。
 7. **跨路线 / 跨目标火花与防假火花复活（`spark` + `revive`）**：
    - `expnote spark R3 --from F15 "..."` 支持同一目标内或**跨目标**挂灵感火花；`decide R3 revive --from F15` 进入 `1` 轮 `S` 档试用期（禁止向下派生 `flaw`），失败则熄灯标 `disproved` 并永久拦截同来源二次复活。
-8. **癫狂跨学科探索模式（`expnote mode wild`）、统一原料池与正/反双向证据**：
-   - 按目标独立切换 `normal` / `wild`：`wild` 对活跃路线与 `[IDEA POOL]` 点子池均强制 `--novelty` + `--taboo`（可选 `--hybrid`）防乐高水货，单物种压至 `2` 轮 S 档闪电验活，活且怪则 `freeze` 收进 `🧬` 奇异标本库。
+8. **癫狂跨学科探索模式（`expnote mode wild`）、北极星支柱与收敛熔断**：
+   - 按目标独立切换 `normal` / `wild`：`wild` 对活跃路线与 `[IDEA POOL]` 点子池均强制 `--novelty` + `--taboo`（可选 `--hybrid`、`--targets M#`）防乐高水货，单物种压至 `2` 轮 S 档闪电验活，活且怪则 `freeze` 收进 `🧬` 奇异标本库。
+   - **北极星支柱进度（`Milestone M#`）与 WILD 收敛熔断**：用 `expnote milestone` 显式追踪目标核心能力支柱的真实阶位（`open → primitive → e2e → beaten`）与当前保持者（`Champion R#`），和微观反例 `Scene S#` 彻底分层；在 `WILD` 模式下若连续冻存 `6` 个新奇异标本未推进任何支柱，自动亮起 `CONVERGENCE_REQUIRED` 熔断红灯强制停发散、做淘汰收敛或切回 `normal` 打榜。
    - **统一原料池心智**：外部论文线索 `C#` 与自研拆出武器 `D#` 属于同一套可自由混搭的原料池，不再割裂为“纯自研”与“外源论文”两座孤岛；`freeze` 奇异标本时若未拆出 `D#` 会温和提醒沉淀回流，总览并在出现零跨界融合或未拆标本堆积时亮灯提醒。
-   - **正向 / 反向结构化证据**：`log` 与 `decide freeze|abandon` 在兼容 `--lesson` 的基础上支持 `--pos`（正向实证收获）、`--neg`（反向短板/失效边界/死因）以及对称的场景翻车标记 `--fails S#`（与 `--emerges S#` 对应）。
+   - **正向 / 反向结构化证据**：`log` 与 `decide freeze|abandon` 在兼容 `--lesson` 的基础上支持 `--pos`（正向实证收获）、`--neg`（反向短板/失效边界/死因）、对称的场景翻车标记 `--fails S#`（与 `--emerges S#` 对应）及 `--advances M#`。
    - **纯 Go 外部论文寻迹（`expnote scout`）与线索池（`C#`）**：零第三方依赖直连 arXiv Atom API 与 OpenAlex 引文图（支持可选 `OPENALEX_API_KEY`），一键扫跨学科前沿并沿 `--refs` / `--cited` / `--related` 顺藤摸瓜挖「论文的论文」；`expnote clue` 沉淀核心机制并自动去重防重。
 9. **内嵌零依赖科研闭环全局观测台（`expnote serve` / `expnote export --html`）**：
    - 纯 Go `//go:embed` 内嵌单文件三栏闭环全局台（左：论文 `C#` × 自研武器 `D#` 统一原料池 ｜ 中：统一方案流 `R#` + 行内四态考场微阵 + 1-hop 清晰流向 ｜ 右：现实考场反筛 + 正向/反向证据双面镜与双方案杂交对照）。

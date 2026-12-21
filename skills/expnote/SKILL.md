@@ -71,7 +71,8 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
    - **发散会话**：看 `expnote` 现状（`[IN FLIGHT]`、`[IDEA POOL]`、`[EXTERNAL CLUES]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." [--clues C#] --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
    - **实验会话**：先 `expnote claim <R#> --by <名> [--note "S档验活"]` 原子认领再写代码跑实验——在 `flock` 内防撞车，若刚被别的会话领走返回退出码 `2`（`ALREADY_CLAIMED`），换领其他点子或确认对方已停后 `--force` 接管；放弃可 `unclaim`（0 轮自动退回点子池）；`freeze` / `abandon` 自动释放认领。
    - **独立审校与互不连坐**：单条路线的触顶/连败/深度红灯仅拦自身支线，不连坐拦截其他并发路线或新点子；非认领人（如冷面证伪官）执行 `log` 不被硬拦，仅提示当前认领人。所有写入命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR`。
-5. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
+5. **北极星支柱进度（`Milestone M#`）与 WILD 收敛熔断**：用 `expnote milestone` 钉住目标的核心能力支柱（`open → primitive → e2e → beaten`）与当前保持者 `Champion R#`，将“目标真进度”与微观反例 `S#` 及原始运行次数彻底分离；在 `WILD` 模式下连续冻存 `6` 个奇异标本未推进任何支柱时自动亮起 `CONVERGENCE_REQUIRED` 红灯，强制停止无尽横向组合并转入淘汰赛/收敛打榜。
+6. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
 
 ## 4. 跨路线 / 跨目标火花与防假火花复活
 
@@ -126,6 +127,10 @@ expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--co
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]
 expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--pos "..."] [--neg "..."] [--lesson "..."] [--reason "..."] [--by 名称]
+
+# 北极星支柱进度（M# · 追踪离目标还差几步）
+expnote milestone ["支柱名"] [--bar "过线标准"] [--stage open|primitive|e2e|beaten] [--champion R#] [--metric "..."] [--gap "..."]
+expnote milestone <M#> [--stage ...] [--champion R#] [--metric "..."] [--gap "..."]
 
 # 全局可视化闭环观测台（零外部依赖，实时读取 ~/.expnote/store.json）
 expnote serve [--addr 127.0.0.1:8787] [-g slug]   # 本地只读驾驶舱（三栏闭环，每 3s 自动同步）

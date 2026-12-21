@@ -204,6 +204,51 @@ button {
   padding: 0 20px 44px;
 }
 
+/* North Star Pillar Strip (Primary progress focal area) */
+.ms-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ms-tile {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--kpi-shadow);
+  padding: 12px 14px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ms-tile:hover { filter: brightness(0.992); }
+.ms-tile.is-selected { background: var(--tile-selected); }
+.ms-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ms-title { font-size: 13px; font-weight: 650; color: var(--ink-strong); line-height: 1.35; }
+.ms-segbar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 2px 0; }
+.ms-seg { height: 5px; border-radius: 999px; background: var(--seg-bg); }
+.ms-seg.is-on-prim { background: var(--amber); }
+.ms-seg.is-on-e2e { background: var(--blue); }
+.ms-seg.is-on-beat { background: var(--green); }
+.ms-metric { font-size: 11.5px; color: var(--ink-2); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ms-gap { font-size: 11px; color: var(--danger-ink); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.conv-banner {
+  background: var(--danger-tint);
+  color: var(--danger-ink);
+  border-radius: var(--r-md);
+  padding: 10px 16px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /* Floating KPI Strip */
 .kpi-strip {
   display: grid;
@@ -721,7 +766,43 @@ function renderRightInspector(g) {
       ${d.codeRef ? `<div class="kv-block"><div class="kv-label">源码入口</div><div class="kv-text mono" style="font-size:11.5px">${esc(d.codeRef)}</div></div>` : ""}
     </div>`;
   }
+  if (sel.type === "milestone") {
+    const m = (g.milestones || []).find(x => x.id === sel.id);
+    if (!m) return "";
+    const stInfo = milestoneStageInfo(m.stage);
+    return `
+    <div class="panel-box">
+      <div class="col-head" style="margin-bottom:6px">
+        <div class="col-title"><span class="mono">${m.id}</span><span>北极星能力支柱</span><span class="pill ${stInfo.cls}">${stInfo.label}</span></div>
+        ${m.championId ? `<button class="id-chip" data-select="route:${m.championId}" style="background:var(--green-tint);color:var(--green-ink)">保持者 ${m.championId}</button>` : `<span class="pill pill-neutral">暂无保持者</span>`}
+      </div>
+      <div class="kv-text" style="font-weight:650;color:var(--ink-strong)">${esc(m.title)}</div>
+      ${m.criterion ? `<div class="kv-block"><div class="kv-label">客观过线标准</div><div class="kv-text">${esc(m.criterion)}</div></div>` : ""}
+      <div class="ev-split">
+        <div class="ev-card">
+          <div class="ev-head"><span class="ev-pos-title">✅ 当前已验证实测（Champion）</span></div>
+          <div class="ev-text">${esc(m.metric || "尚未验证突破")}</div>
+        </div>
+        <div class="ev-card">
+          <div class="ev-head"><span class="ev-neg-title">❌ 距离下一阶段核心缺口</span></div>
+          <div class="ev-text">${esc(m.gap || "待补充缺口定义")}</div>
+        </div>
+      </div>
+      ${(m.targetedBy && m.targetedBy.length) ? `
+      <div class="kv-block">
+        <div class="kv-label">关联/冲刺该支柱的方案</div>
+        <div class="chip-wrap">${m.targetedBy.map(rid => `<button class="id-chip" data-select="route:${rid}">${rid} ${esc(rMap.get(rid)?.short || "")}</button>`).join("")}</div>
+      </div>` : ""}
+    </div>`;
+  }
   return "";
+}
+
+function milestoneStageInfo(stage) {
+  if (stage === "beaten") return { label: "胜强基线", cls: "pill-green", level: 3, segCls: "is-on-beat" };
+  if (stage === "e2e") return { label: "端到端打通", cls: "pill-blue", level: 2, segCls: "is-on-e2e" };
+  if (stage === "primitive") return { label: "原语已验", cls: "pill-amber", level: 1, segCls: "is-on-prim" };
+  return { label: "未破", cls: "pill-neutral", level: 0, segCls: "" };
 }
 
 function render() {
@@ -826,6 +907,38 @@ function render() {
   </header>
 
   <main class="wrap">
+    ${(g.milestones && g.milestones.length) ? `
+    <section class="ms-strip" aria-label="北极星支柱进度">
+      ${g.milestones.map(m => {
+        const info = milestoneStageInfo(m.stage);
+        const isSel = state.selected.type === "milestone" && state.selected.id === m.id;
+        return `
+        <button class="ms-tile ${isSel ? 'is-selected' : ''}" data-select="milestone:${m.id}">
+          <div class="ms-head">
+            <span class="mono" style="font-size:11.5px;font-weight:700;color:var(--ink-2)">🎯 ${m.id}</span>
+            <div style="display:inline-flex;align-items:center;gap:5px">
+              ${m.championId ? `<span class="pill pill-green mono">${m.championId}</span>` : ""}
+              <span class="pill ${info.cls}">${info.label}</span>
+            </div>
+          </div>
+          <div class="ms-title">${esc(m.title)}</div>
+          <div class="ms-segbar" title="原语已验 → 端到端打通 → 胜公开强基线">
+            <span class="ms-seg ${info.level >= 1 ? info.segCls : ''}"></span>
+            <span class="ms-seg ${info.level >= 2 ? info.segCls : ''}"></span>
+            <span class="ms-seg ${info.level >= 3 ? info.segCls : ''}"></span>
+          </div>
+          ${m.metric ? `<div class="ms-metric">${esc(m.metric)}</div>` : `<div class="ms-metric" style="color:var(--ink-3)">暂无过线实测</div>`}
+          ${m.gap ? `<div class="ms-gap">缺口：${esc(m.gap)}</div>` : ""}
+        </button>`;
+      }).join("")}
+    </section>` : ""}
+
+    ${(g.convergence && g.convergence.triggered) ? `
+    <div class="conv-banner">
+      <span>⚠ WILD 收敛熔断触发：自上次推进北极星支柱以来已连续冻存 <strong>${g.convergence.specimensSince} / ${g.convergence.cap}</strong> 个奇异标本——请停止横向组合，筛选 Top 3 标本上同一真实考场淘汰对决，或切回 NORMAL 打榜。</span>
+      <span class="mono" style="font-size:11.5px">expnote mode normal</span>
+    </div>` : ""}
+
     <section class="kpi-strip">
       <button class="kpi-tile" data-left-filter="all">
         <div class="kpi-head">

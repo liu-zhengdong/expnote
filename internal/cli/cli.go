@@ -50,6 +50,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdStatus(gf, subArgs, stdout, stderr)
 	case "scene", "scenes":
 		return cmdScene(gf, subArgs, stdout, stderr)
+	case "milestone", "milestones", "ms":
+		return cmdMilestone(gf, subArgs, stdout, stderr)
 	case "delta", "deltas":
 		return cmdDelta(gf, subArgs, stdout, stderr)
 	case "clue", "clues":
@@ -648,6 +650,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 	taboo := fs.String("taboo", "", "WILD 模式必填：本次故意踩碎的主流教条")
 	hybrid := fs.String("hybrid", "", "跨物种暴力杂交来源（如 R1+R3）")
 	scenes := fs.String("scenes", "", "瞄准的全局具体场景 ID（逗号分隔，如 S1,S2；未归属场景将自动关联本目标）")
+	targets := fs.String("targets", "", "本次冲刺的北极星支柱 ID（逗号分隔，如 M3,M5）")
 	deltas := fs.String("deltas", "", "复用的全局正向武器 ID 或代号（逗号分隔，如 D1,D2）")
 	clues := fs.String("clues", "", "启发该路线的外部论文/资料线索 ID（逗号分隔，如 C1,C3；将自动归属本目标并标为已用）")
 	tag := fs.String("tag", "", "标签: potential | interesting")
@@ -659,7 +662,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "deltas": true, "clues": true, "tag": true, "why": true, "by": true, "note": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "targets": true, "deltas": true, "clues": true, "tag": true, "why": true, "by": true, "note": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -699,6 +702,7 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 			Taboo:     *taboo,
 			Hybrid:    *hybrid,
 			Scenes:    *scenes,
+			Targets:   *targets,
 			Deltas:    *deltas,
 			Clues:     *clues,
 			Tag:       *tag,
@@ -911,6 +915,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	scenes := fs.String("scenes", "", "本次实验触及/探测的具体场景 ID（逗号分隔，如 S1,S2）")
 	emerges := fs.String("emerges", "", "本次正向实验证实已涌现的具体场景 ID（逗号分隔，仅配合 support）")
 	fails := fs.String("fails", "", "本次实验反向翻车/证伪的具体场景 ID（逗号分隔，如 S3,S6）")
+	advances := fs.String("advances", "", "本次正向实验实际推进了哪些北极星支柱 ID（逗号分隔，如 M3，仅配合 support）")
 	posNote := fs.String("pos", "", "可选：结构化记录本条路线的正向实证收获/奇异体征")
 	negNote := fs.String("neg", "", "可选：结构化记录本条路线的反向证据/短板/失效边界")
 	sparks := fs.String("sparks", "", "顺手向另一路线/节点挂一条跨路/跨目标火花（目标 ID，如 R3）")
@@ -921,7 +926,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"effect": true, "cost": true, "scenes": true, "emerges": true, "fails": true, "pos": true, "neg": true, "sparks": true, "spark-note": true, "by": true},
+		map[string]bool{"effect": true, "cost": true, "scenes": true, "emerges": true, "fails": true, "advances": true, "pos": true, "neg": true, "sparks": true, "spark-note": true, "by": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -958,6 +963,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			Scenes:   *scenes,
 			Emerges:  *emerges,
 			Fails:    *fails,
+			Advances: *advances,
 			Positive: *posNote,
 			Negative: *negNote,
 			By:       actor,
@@ -1002,6 +1008,9 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(res.FailedScenes) > 0 {
 		fmt.Fprintf(stdout, "✗ 已记录反向翻车场景: %s\n", strings.Join(res.FailedScenes, ", "))
+	}
+	if len(res.AdvancedMilestones) > 0 {
+		fmt.Fprintf(stdout, "🎯 已推进北极星支柱: %s\n", strings.Join(res.AdvancedMilestones, ", "))
 	}
 	if sparkMsg != "" {
 		fmt.Fprint(stdout, sparkMsg)
@@ -1821,6 +1830,10 @@ func cmdShow(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		RenderSceneDetail(stdout, st, sc)
 		return ExitOK
 	}
+	if m := st.FindMilestone(ref); m != nil {
+		RenderMilestoneDetail(stdout, st, m)
+		return ExitOK
+	}
 	if d := st.FindDelta(ref); d != nil {
 		RenderDeltaDetail(stdout, st, d)
 		return ExitOK
@@ -1970,6 +1983,10 @@ func printHelp(w io.Writer) {
   expnote scene ["场景或随手灵感"] [--obs "..."] [--expect "..."] [--attach <goal>] [--all]
                         在项目目录自动挂当前目标；在任意目录直接记入全局未归属灵感！
   expnote scene <S#> [--attach <goal> | --detach <goal> | --emerge --by R# | --retire | --reopen]
+
+  expnote milestone ["北极星支柱名"] [--bar "过线标准"] [--stage open|primitive|e2e|beaten] [--champion R#] [--metric "..."] [--gap "..."]
+                        追踪目标北极星核心能力支柱进度（M#），配合 WILD 收敛熔断阀防止无尽横向组合
+  expnote milestone <M#> [--stage ...] [--champion R#] [--metric "..."] [--gap "..."]
 
   expnote delta ["小武器名"] [--from R#] [--domain 领域] [--gain "..."] [--scope "..."] [--code "..."] [--proven] [--all]
                         单轨全局正向武器库，所有目标可直接通过 route --deltas <D#> 复用

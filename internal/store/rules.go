@@ -420,6 +420,7 @@ type AddRouteOptions struct {
 	Taboo     string
 	Hybrid    string
 	Scenes    string
+	Targets   string
 	Deltas    string
 	Clues     string
 	Tag       string
@@ -453,6 +454,10 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 	claimNote := strings.TrimSpace(opts.ClaimNote)
 
 	scenes, err := v.Store.ParseSceneIDs(opts.Scenes)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := v.Store.ParseMilestoneIDs(opts.Targets)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +517,7 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		Taboo:          taboo,
 		Hybrid:         hybrid,
 		Scenes:         scenes,
+		Targets:        targets,
 		UsesDeltas:     usesDeltas,
 		Clues:          clues,
 		ProposedBy:     by,
@@ -1221,6 +1227,9 @@ func (v *GoalView) BudgetHints() []string {
 				hints = append(hints, fmt.Sprintf("外部熵源提醒：最近连续 %d 个新物种均未挂外部论文线索（全靠内部脑内发散），谨防近亲繁殖！建议先用 expnote scout \"关键词\" --cat q-bio.NC,cond-mat.dis-nn 扫一轮跨学科前沿论文并沿 --refs/--cited 挖“论文的论文”。", streak))
 			}
 		}
+		if specimensSince, convCap, convTriggered := v.WildConvergenceStatus(); convTriggered {
+			hints = append(hints, fmt.Sprintf("⚠ 收敛熔断触发（已连续积累 %d/%d 个奇异标本未推进北极星支柱）：请立即停止横向发散组合新物种，将现有 Top 3 标本拉上同一真实考场淘汰赛，用 expnote milestone M# --stage ... --champion R# 记录真实进度，或 expnote mode normal 切回严审打榜！", specimensSince, convCap))
+		}
 		if unextracted, blended, hasBoth := v.WildIngredientGaps(); hasBoth {
 			if unextracted >= 3 {
 				hints = append(hints, fmt.Sprintf("武器回流提醒：已有 %d 个纯自研奇异标本尚未拆出可复用武器 D# 回流原料池，建议将独立有效的自研原语用 expnote delta \"...\" --from R# 沉淀，供所有后续方案直接混搭。", unextracted))
@@ -1342,6 +1351,7 @@ type LogOptions struct {
 	Scenes   string
 	Emerges  string
 	Fails    string
+	Advances string
 	Positive string
 	Negative string
 	By       string
@@ -1354,8 +1364,9 @@ type LogResult struct {
 	TriggeredReview bool
 	BudgetWarning   string
 	ClaimNotice     string
-	EmergedScenes   []string
-	FailedScenes    []string
+	EmergedScenes      []string
+	FailedScenes       []string
+	AdvancedMilestones []string
 }
 
 // HasExtractedDelta reports whether at least one global Delta was extracted from itemID.
@@ -1480,8 +1491,15 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	advancedMilestones, err := v.Store.ParseMilestoneIDs(opts.Advances)
+	if err != nil {
+		return nil, err
+	}
 	if len(emergedScenes) > 0 && effect != EffectSupport {
 		return nil, fmt.Errorf("--emerges 只能与 --effect support 搭配使用（只有正向实验证据才能确认场景已涌现）")
+	}
+	if len(advancedMilestones) > 0 && effect != EffectSupport {
+		return nil, fmt.Errorf("--advances 只能与 --effect support 搭配使用（只有正向实验证据才能推进北极星支柱）")
 	}
 	for _, eid := range emergedScenes {
 		if containsID(failedScenes, eid) {
@@ -1517,9 +1535,22 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		Scenes:    allRunScenes,
 		Emerges:   emergedScenes,
 		Fails:     failedScenes,
+		Advances:  advancedMilestones,
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+	for _, mid := range advancedMilestones {
+		if m := v.Store.FindMilestone(mid); m != nil {
+			m.UpdatedRun = v.Goal.TotalRuns
+			if m.Stage == MilestoneOpen {
+				m.Stage = MilestonePrimitive
+			}
+			if m.ChampionID == "" {
+				m.ChampionID = it.ID
+			}
+			m.UpdatedAt = now
+		}
+	}
 	if posText := strings.TrimSpace(opts.Positive); posText != "" {
 		it.Positive = posText
 	}
@@ -1632,13 +1663,14 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	v.Goal.UpdatedAt = now
 	v.Store.UpdatedAt = now
 	return &LogResult{
-		Item:            it,
-		Run:             run,
-		TriggeredReview: triggered,
-		BudgetWarning:   budgetWarning,
-		ClaimNotice:     claimNotice,
-		EmergedScenes:   emergedScenes,
-		FailedScenes:    failedScenes,
+		Item:               it,
+		Run:                run,
+		TriggeredReview:    triggered,
+		BudgetWarning:      budgetWarning,
+		ClaimNotice:        claimNotice,
+		EmergedScenes:      emergedScenes,
+		FailedScenes:       failedScenes,
+		AdvancedMilestones: advancedMilestones,
 	}, nil
 }
 
@@ -2061,6 +2093,15 @@ func (v *GoalView) Alerts() []Alert {
 		}
 	}
 
+	if specimensSince, convCap, convTriggered := v.WildConvergenceStatus(); convTriggered {
+		hasSevere = true
+		alerts = append(alerts, Alert{
+			Code:    "CONVERGENCE_REQUIRED",
+			ItemID:  v.Goal.ID,
+			Message: fmt.Sprintf("WILD 收敛熔断：自上次推进北极星支柱以来已积累 %d/%d 个奇异标本，禁止无限横向组合——请筛选 Top 3 标本上真考场对决并用 expnote milestone M# 更新支柱进度，或 expnote mode normal 切回严审打榜", specimensSince, convCap),
+		})
+	}
+
 	if v.Goal.TotalRuns > 0 {
 		sinceGoal := v.Goal.TotalRuns - v.Goal.LastGoalMove
 		if sinceGoal >= v.Goal.Config.MaxStall*2 {
@@ -2100,7 +2141,7 @@ func (v *GoalView) Alerts() []Alert {
 func (v *GoalView) HasSevereAlert() bool {
 	for _, a := range v.Alerts() {
 		switch a.Code {
-		case "REVIEW_REQUIRED", "DEPTH_LIMIT", "ROUTE_CAP_REACHED", "PREMISE_AUDIT_REQUIRED", "PARADIGM_SHIFT_REQUIRED":
+		case "REVIEW_REQUIRED", "DEPTH_LIMIT", "ROUTE_CAP_REACHED", "PREMISE_AUDIT_REQUIRED", "PARADIGM_SHIFT_REQUIRED", "CONVERGENCE_REQUIRED":
 			return true
 		}
 	}

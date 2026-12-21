@@ -36,17 +36,36 @@ type DashboardPayload struct {
 }
 
 type GoalPayload struct {
-	ID         string         `json:"id"`
-	Slug       string         `json:"slug"`
-	Title      string         `json:"title"`
-	Mode       string         `json:"mode"`
-	Status     string         `json:"status"`
-	TotalRuns  int            `json:"totalRuns"`
-	CostCounts map[string]int `json:"costCounts"`
-	Routes     []RouteDTO     `json:"routes"`
-	Clues      []ClueDTO      `json:"clues"`
-	Deltas     []DeltaDTO     `json:"deltas"`
-	Scenes     []SceneDTO     `json:"scenes"`
+	ID          string         `json:"id"`
+	Slug        string         `json:"slug"`
+	Title       string         `json:"title"`
+	Mode        string         `json:"mode"`
+	Status      string         `json:"status"`
+	TotalRuns   int            `json:"totalRuns"`
+	CostCounts  map[string]int `json:"costCounts"`
+	Convergence ConvergenceDTO `json:"convergence"`
+	Milestones  []MilestoneDTO `json:"milestones"`
+	Routes      []RouteDTO     `json:"routes"`
+	Clues       []ClueDTO      `json:"clues"`
+	Deltas      []DeltaDTO     `json:"deltas"`
+	Scenes      []SceneDTO     `json:"scenes"`
+}
+
+type ConvergenceDTO struct {
+	SpecimensSince int  `json:"specimensSince"`
+	Cap            int  `json:"cap"`
+	Triggered      bool `json:"triggered"`
+}
+
+type MilestoneDTO struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Criterion  string   `json:"criterion"`
+	Stage      string   `json:"stage"`
+	ChampionID string   `json:"championId"`
+	Metric     string   `json:"metric"`
+	Gap        string   `json:"gap"`
+	TargetedBy []string `json:"targetedBy"`
 }
 
 type RouteDTO struct {
@@ -63,6 +82,7 @@ type RouteDTO struct {
 	Deltas         []string          `json:"deltas"`
 	ProducedDeltas []string          `json:"producedDeltas"`
 	Scenes         []string          `json:"scenes"`
+	Targets        []string          `json:"targets"`
 	SceneStatus    map[string]string `json:"sceneStatus"`
 	Novelty        string            `json:"novelty"`
 	Taboo          string            `json:"taboo"`
@@ -294,6 +314,7 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			Deltas:         deltas,
 			ProducedDeltas: produced,
 			Scenes:         mergedScenes,
+			Targets:        nonNilSlice(r.Targets),
 			SceneStatus:    sceneStatus,
 			Novelty:        r.Novelty,
 			Taboo:          r.Taboo,
@@ -402,6 +423,28 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 		})
 	}
 
+	specSince, convCap, convTrig := v.WildConvergenceStatus()
+	msRaw := st.MilestonesForGoal(g.ID)
+	milestones := make([]MilestoneDTO, 0, len(msRaw))
+	for _, m := range msRaw {
+		targetedBy := make([]string, 0)
+		for _, r := range routes {
+			if hasID(r.Targets, m.ID) || strings.EqualFold(m.ChampionID, r.ID) {
+				targetedBy = append(targetedBy, r.ID)
+			}
+		}
+		milestones = append(milestones, MilestoneDTO{
+			ID:         m.ID,
+			Title:      m.Title,
+			Criterion:  m.Criterion,
+			Stage:      m.Stage,
+			ChampionID: m.ChampionID,
+			Metric:     m.Metric,
+			Gap:        m.Gap,
+			TargetedBy: targetedBy,
+		})
+	}
+
 	return GoalPayload{
 		ID:         g.ID,
 		Slug:       g.Slug,
@@ -410,6 +453,12 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 		Status:     g.Status,
 		TotalRuns:  g.TotalRuns,
 		CostCounts: costCounts,
+		Convergence: ConvergenceDTO{
+			SpecimensSince: specSince,
+			Cap:            convCap,
+			Triggered:      convTrig,
+		},
+		Milestones: milestones,
 		Routes:     routes,
 		Clues:      clues,
 		Deltas:     deltas,

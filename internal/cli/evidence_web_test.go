@@ -79,3 +79,50 @@ func TestStructuredEvidenceFailsAndExportHTML(t *testing.T) {
 		t.Fatalf("exported HTML missing structured evidence payload")
 	}
 }
+
+func TestMilestoneProgressAndWildConvergenceFuse(t *testing.T) {
+	dir := t.TempDir()
+	storeFile := filepath.Join(dir, "store.json")
+
+	run := func(args ...string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		full := append([]string{"-f", storeFile}, args...)
+		code := Run(full, &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+
+	if code, _, errStr := run("goal", "add", "北极星收敛测试", "--slug", "conv", "--mode", "wild", "--use"); code != ExitOK {
+		t.Fatalf("goal add failed (%d): %s", code, errStr)
+	}
+	if code, _, errStr := run("milestone", "无损按需长大", "--bar", "零休克+纯噪零膨胀"); code != ExitOK {
+		t.Fatalf("milestone add failed (%d): %s", code, errStr)
+	}
+
+	// Accumulate 6 frozen wild specimens without advancing M1 -> triggers CONVERGENCE_REQUIRED.
+	for i := 1; i <= 6; i++ {
+		if code, _, errStr := run("route", "物种", "--novelty", "新机制", "--taboo", "破教条", "--targets", "M1", "--quiet"); code != ExitOK {
+			t.Fatalf("route %d failed: %s", i, errStr)
+		}
+		rid := "R" + string(rune('0'+i))
+		if code, _, errStr := run("decide", rid, "freeze", "--pos", "体征正常", "--neg", "未测长流"); code != ExitOK {
+			t.Fatalf("freeze %s failed (%d): %s", rid, code, errStr)
+		}
+	}
+
+	code, outStr, _ := run("status", "--check")
+	if code != ExitGate || !strings.Contains(outStr, "CONVERGENCE_REQUIRED") {
+		t.Fatalf("expected CONVERGENCE_REQUIRED gate after 6 specimens, got code=%d out=%s", code, outStr)
+	}
+
+	// Advancing milestone M1 resets the specimen counter and clears the convergence fuse!
+	if code, _, errStr := run("milestone", "M1", "--stage", "primitive", "--champion", "R6", "--metric", "0休克+0噪声膨胀", "--gap", "待验长流复利"); code != ExitOK {
+		t.Fatalf("milestone update failed (%d): %s", code, errStr)
+	}
+	code, outStr, _ = run("status", "--check")
+	if code != ExitOK || strings.Contains(outStr, "CONVERGENCE_REQUIRED") {
+		t.Fatalf("expected convergence fuse cleared after milestone advance, got code=%d out=%s", code, outStr)
+	}
+	if !strings.Contains(outStr, "NORTH STAR PROGRESS") || !strings.Contains(outStr, "Champion:R6") {
+		t.Fatalf("expected milestone progress in overview:\n%s", outStr)
+	}
+}

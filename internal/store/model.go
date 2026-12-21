@@ -256,7 +256,9 @@ type Item struct {
 	Scenes         []string  `json:"scenes,omitempty"`     // Optional: Scene IDs (S1, S2...) this route targets
 	UsesDeltas     []string  `json:"uses_deltas,omitempty"` // Optional: global Delta IDs (D1, D2...) reused by this route
 	Clues          []string  `json:"clues,omitempty"`      // Optional: external Clue IDs (C1, C2...) inspiring this route
-	Lesson         string    `json:"lesson,omitempty"`     // Required on abandon/freeze
+	Lesson         string     `json:"lesson,omitempty"`      // Required on abandon/freeze
+	Positive       string     `json:"positive,omitempty"`    // Structured positive empirical evidence / vital signs
+	Negative       string     `json:"negative,omitempty"`    // Structured negative evidence / limits / dead-end boundary
 	ProposedBy     string     `json:"proposed_by,omitempty"` // Optional actor who proposed this route/flaw
 	Owner          string     `json:"owner,omitempty"`       // Active claimant/owner running this route/flaw
 	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`  // Timestamp when Owner claimed this item
@@ -296,6 +298,7 @@ type Run struct {
 	Resolved  bool      `json:"resolved,omitempty"`
 	Scenes    []string  `json:"scenes,omitempty"`  // Optional scene IDs probed in this run
 	Emerges   []string  `json:"emerges,omitempty"` // Optional scene IDs verified as emerged in this run
+	Fails     []string  `json:"fails,omitempty"`   // Optional scene IDs verified as failed/falsified in this run
 	CreatedAt time.Time `json:"created_at"`
 }
 

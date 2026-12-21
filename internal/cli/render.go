@@ -797,8 +797,14 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 	if len(it.Clues) > 0 {
 		fmt.Fprintf(w, "  外部线索: %s\n", strings.Join(it.Clues, ", "))
 	}
+	if it.Positive != "" {
+		fmt.Fprintf(w, "  正向实证: %s\n", it.Positive)
+	}
+	if it.Negative != "" {
+		fmt.Fprintf(w, "  反向短板/边界: %s\n", it.Negative)
+	}
 	if it.Lesson != "" {
-		fmt.Fprintf(w, "  死因/教训: %s\n", it.Lesson)
+		fmt.Fprintf(w, "  死因/综合教训: %s\n", it.Lesson)
 	}
 	if it.RevivedFrom != "" {
 		probText := ""
@@ -845,6 +851,9 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 		}
 		if len(r.Emerges) > 0 {
 			vStr += " +emerges:" + strings.Join(r.Emerges, ",")
+		}
+		if len(r.Fails) > 0 {
+			vStr += " -fails:" + strings.Join(r.Fails, ",")
 		}
 		fmt.Fprintf(w, "  #%d [%s | %s%s] %s\n", r.Seq, r.Effect, r.EffectiveCost(), vStr, r.Summary)
 	}

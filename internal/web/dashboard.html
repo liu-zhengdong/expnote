@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>expnote · 科研闭环全局台</title>
+<style>
+:root {
+  color-scheme: light;
+  --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+  --canvas: #f4f3ef;
+  --card: #ffffff;
+  --surface-sub: #faf9f6;
+  --seg-bg: rgba(48, 44, 38, 0.058);
+  --hover: rgba(48, 44, 38, 0.048);
+  --selected: rgba(48, 44, 38, 0.085);
+  --tile-selected: #edf4fc;
+  --tile-related: #edf7f3;
+
+  --ink-strong: #171715;
+  --ink: #37352f;
+  --ink-2: rgba(55, 53, 47, 0.78);
+  --ink-3: rgba(55, 53, 47, 0.64);
+  --hairline: rgba(48, 44, 38, 0.09);
+
+  --blue: #2383e2;
+  --blue-ink: #196ec2;
+  --blue-tint: rgba(35, 131, 226, 0.11);
+  --teal: #0e7490;
+  --teal-ink: #0b5f75;
+  --teal-tint: rgba(14, 116, 144, 0.11);
+  --green: #0f7b6c;
+  --green-ink: #0c695c;
+  --green-tint: rgba(15, 123, 108, 0.11);
+  --amber: #c47f17;
+  --amber-ink: #925a08;
+  --amber-tint: rgba(196, 127, 23, 0.12);
+  --purple: #7c3aed;
+  --purple-ink: #6428ca;
+  --purple-tint: rgba(124, 58, 237, 0.11);
+  --danger: #d94343;
+  --danger-ink: #b83232;
+  --danger-tint: rgba(217, 67, 67, 0.10);
+
+  --card-shadow: 0 2px 8px rgba(18, 16, 13, 0.05), 0 0 0 1px rgba(25, 23, 20, 0.055);
+  --kpi-shadow: 0 8px 20px rgba(18, 16, 13, 0.075), 0 1px 3px rgba(18, 16, 13, 0.045), 0 0 0 1px rgba(25, 23, 20, 0.055);
+  --r-md: 12px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #161614;
+  --card: #201f1d;
+  --surface-sub: #1a1917;
+  --seg-bg: rgba(255, 255, 255, 0.075);
+  --hover: rgba(255, 255, 255, 0.06);
+  --selected: rgba(255, 255, 255, 0.10);
+  --tile-selected: rgba(74, 157, 240, 0.18);
+  --tile-related: rgba(77, 171, 154, 0.18);
+
+  --ink-strong: #f4f3ef;
+  --ink: #dcdad6;
+  --ink-2: #c0bdb6;
+  --ink-3: #9b9891;
+  --hairline: rgba(255, 255, 255, 0.09);
+
+  --blue: #4a9df0;
+  --blue-ink: #82bff8;
+  --blue-tint: rgba(74, 157, 240, 0.18);
+  --teal: #38bdf8;
+  --teal-ink: #7dd3fc;
+  --teal-tint: rgba(56, 189, 248, 0.16);
+  --green: #4dab9a;
+  --green-ink: #79d1c1;
+  --green-tint: rgba(77, 171, 154, 0.16);
+  --amber: #e6a944;
+  --amber-ink: #f4c56f;
+  --amber-tint: rgba(230, 169, 68, 0.17);
+  --purple: #b78bfa;
+  --purple-ink: #d4b8fc;
+  --purple-tint: rgba(183, 139, 250, 0.18);
+  --danger: #ff7369;
+  --danger-ink: #ff9c95;
+  --danger-tint: rgba(255, 115, 105, 0.18);
+
+  --card-shadow: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.065);
+  --kpi-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* Sticky Top Bar */
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--card);
+  border-bottom: 1px solid var(--hairline);
+  padding: 8px 20px;
+}
+.top-bar-in {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.top-left { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.top-title { font-size: 13.5px; font-weight: 650; color: var(--ink-strong); }
+.sync-pill {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: var(--seg-bg); color: var(--ink-2); font-weight: 600;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.sync-pill.is-live { background: var(--green-tint); color: var(--green-ink); }
+.top-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--seg-bg); gap: 2px; }
+.seg-btn { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+.seg-btn:hover { color: var(--ink-strong); }
+.seg-btn.is-active { background: var(--card); color: var(--ink-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.ctrl-btn { height: 28px; padding: 0 10px; border-radius: 7px; background: var(--seg-bg); color: var(--ink); font-size: 12px; font-weight: 500; }
+.ctrl-btn:hover { background: var(--selected); }
+
+/* Observatory Hero Banner */
+.hero-banner {
+  position: relative;
+  background: linear-gradient(135deg, #1b1917 0%, #22201d 48%, #182323 100%);
+  color: #f4f2ed;
+  padding: 18px 20px 54px;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 245, 230, 0.08);
+}
+:root[data-theme="dark"] .hero-banner {
+  background: linear-gradient(135deg, #100f0e 0%, #171614 50%, #111b1b 100%);
+}
+.hero-art { position: absolute; inset: 0; pointer-events: none; }
+.hero-inner {
+  position: relative;
+  z-index: 2;
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: flex-start; gap: 13px; max-width: 860px; }
+.brand-emblem {
+  width: 44px; height: 44px; border-radius: 999px; padding: 2px;
+  background: linear-gradient(145deg, rgba(224, 152, 102, 0.62), rgba(77, 171, 154, 0.42));
+  flex-shrink: 0; margin-top: 2px;
+}
+.brand-emblem-in {
+  width: 100%; height: 100%; border-radius: 999px; background: #1b1a18;
+  display: flex; align-items: center; justify-content: center; color: #e4a474;
+}
+.brand-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.brand-title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.mode-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(230, 169, 68, 0.22); color: #f6cb78; font-weight: 600; }
+.mode-chip.is-normal { background: rgba(74, 157, 240, 0.22); color: #96caff; }
+.goal-chip { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.11); color: rgba(244, 242, 237, 0.85); }
+.brand-meta { font-size: 12.5px; color: rgba(244, 242, 237, 0.68); margin-top: 4px; line-height: 1.45; }
+.hero-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.hero-pill {
+  height: 28px; padding: 0 11px; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.09); color: rgba(244, 242, 237, 0.88);
+  font-size: 12px; display: inline-flex; align-items: center; gap: 6px;
+}
+.hero-pill:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.hero-pill.is-active { background: rgba(77, 171, 154, 0.26); color: #9ef2e2; font-weight: 600; }
+
+/* Main Wrap */
+.wrap {
+  position: relative;
+  z-index: 6;
+  max-width: 1400px;
+  margin: -34px auto 0;
+  padding: 0 20px 44px;
+}
+
+/* Floating KPI Strip */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.kpi-tile {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--kpi-shadow);
+  padding: 12px 14px 11px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.kpi-tile:hover { filter: brightness(0.992); }
+.kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.kpi-name { font-size: 12.5px; color: var(--ink-2); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+.kpi-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+.kpi-val { font-size: 22px; font-weight: 700; color: var(--ink-strong); letter-spacing: -0.02em; line-height: 1.2; }
+.kpi-sub { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Pills & Chips */
+.pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.pill-blue { background: var(--blue-tint); color: var(--blue-ink); }
+.pill-teal { background: var(--teal-tint); color: var(--teal-ink); }
+.pill-green { background: var(--green-tint); color: var(--green-ink); }
+.pill-amber { background: var(--amber-tint); color: var(--amber-ink); }
+.pill-purple { background: var(--purple-tint); color: var(--purple-ink); }
+.pill-danger { background: var(--danger-tint); color: var(--danger-ink); }
+.pill-neutral { background: var(--seg-bg); color: var(--ink-2); }
+
+.id-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+  font-family: var(--font-mono); background: var(--seg-bg); color: var(--ink-strong);
+}
+.id-chip:hover { filter: brightness(0.95); }
+
+/* Flow Header Banner */
+.loop-bar {
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
+  padding: 10px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.loop-steps { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); }
+.loop-steps strong { color: var(--ink-strong); }
+.loop-arrow { color: var(--ink-3); font-weight: 700; }
+
+/* 3-Column Closed-Loop Workbench */
+.stage-card {
+  position: relative;
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
+  padding: 16px;
+}
+.flow-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.cols-3 {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(255px, 0.92fr) minmax(350px, 1.24fr) minmax(340px, 1.28fr);
+  column-gap: 0;
+  align-items: start;
+}
+.col-mid { margin-left: 68px; }
+.col-right { margin-left: 20px; }
+
+.col-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 9px; margin-bottom: 8px; border-bottom: 1px solid var(--hairline);
+}
+.col-title { font-size: 13.5px; font-weight: 700; color: var(--ink-strong); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.col-sub { font-size: 11.5px; color: var(--ink-3); }
+.grp-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 4px 4px; font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
+
+.row-list { display: flex; flex-direction: column; gap: 5px; }
+.node-row {
+  width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
+  background: var(--surface-sub); display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; transition: opacity 0.14s ease, background 0.12s ease;
+}
+.node-row:hover { background: var(--hover); }
+.node-row.is-selected { background: var(--tile-selected); }
+.node-row.is-related { background: var(--tile-related); }
+.node-row.is-dimmed { opacity: 0.66; }
+.node-row.is-indented { margin-left: 14px; width: calc(100% - 14px); }
+.row-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row-id { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--ink-strong); flex-shrink: 0; }
+.row-name { font-size: 12.5px; font-weight: 550; color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+.row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+
+/* 4-State Inline Scene Matrix Cells (emerged=green, failed=red, probed=teal, untouched=grey) */
+.scene-dots { display: inline-flex; align-items: center; gap: 2.5px; }
+.scene-cell { width: 7px; height: 7px; border-radius: 1.8px; background: var(--seg-bg); }
+.scene-cell.is-probed { background: var(--teal); }
+.scene-cell.is-emerged { background: var(--green); }
+.scene-cell.is-failed { background: var(--danger); }
+.scene-cell.is-focus { transform: scale(1.22); }
+
+.gap-note {
+  margin-top: 6px; padding: 8px 10px; border-radius: 8px;
+  background: var(--amber-tint); color: var(--amber-ink); font-size: 11.5px; line-height: 1.45;
+}
+
+.mini-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+.f-pill {
+  height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 500;
+  color: var(--ink-2); background: var(--seg-bg);
+}
+.f-pill:hover { color: var(--ink-strong); background: var(--selected); }
+.f-pill.is-active { background: var(--tile-selected); color: var(--blue-ink); font-weight: 600; }
+
+.right-sticky { position: sticky; top: 56px; display: flex; flex-direction: column; gap: 12px; }
+.panel-box { background: var(--surface-sub); border-radius: 10px; padding: 13px 14px; }
+.scene-grid { display: flex; flex-direction: column; gap: 4px; }
+.scene-row {
+  width: 100%; text-align: left; padding: 6px 8px; border-radius: 7px; background: var(--card);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.scene-row:hover { background: var(--hover); }
+.scene-row.is-active { background: var(--teal-tint); }
+.scene-row-left { min-width: 0; display: flex; align-items: center; gap: 7px; flex: 1; }
+.scene-row-title { font-size: 12px; color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scene-bar { width: 42px; height: 5px; border-radius: 999px; background: var(--seg-bg); overflow: hidden; flex-shrink: 0; }
+.scene-bar-in { height: 100%; background: var(--teal); border-radius: 999px; }
+
+.ev-split { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
+.ev-card { border-radius: 9px; padding: 10px 12px; background: var(--card); }
+.ev-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; font-size: 12px; font-weight: 700; }
+.ev-pos-title { color: var(--green-ink); }
+.ev-neg-title { color: var(--danger-ink); }
+.ev-text { font-size: 12.5px; color: var(--ink); line-height: 1.55; white-space: pre-wrap; }
+
+.kv-block { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--hairline); }
+.kv-label { font-size: 11px; font-weight: 650; color: var(--ink-3); margin-bottom: 4px; }
+.kv-text { font-size: 12.5px; color: var(--ink); line-height: 1.55; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+
+.run-row { display: flex; align-items: flex-start; gap: 7px; padding: 6px 0; border-top: 1px solid var(--hairline); font-size: 12px; }
+.run-row:first-child { border-top: none; padding-top: 2px; }
+
+.action-btn {
+  height: 26px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+  background: var(--blue-tint); color: var(--blue-ink); display: inline-flex; align-items: center; gap: 4px;
+}
+.action-btn:hover { filter: brightness(0.95); }
+.action-btn.is-ghost { background: var(--seg-bg); color: var(--ink-2); font-weight: 500; }
+
+.compare-pair { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.cmp-card { background: var(--card); border-radius: 9px; padding: 10px 12px; }
+
+@media (max-width: 1120px) {
+  .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cols-3 { grid-template-columns: 1fr; gap: 16px; }
+  .col-mid, .col-right { margin-left: 0; }
+  .flow-svg { display: none; }
+  .right-sticky { position: static; }
+}
+@media (max-width: 680px) {
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+
+<nav class="top-bar" aria-label="视图控制">
+  <div class="top-bar-in">
+    <div class="top-left">
+      <span class="top-title">expnote · 科研闭环全局台</span>
+      <span class="sync-pill" id="syncStatus"></span>
+      <div class="seg" id="goalTabs" style="display:none"></div>
+    </div>
+    <div class="top-controls">
+      <div class="seg" id="scopeSeg">
+        <button class="seg-btn is-active" data-scope="wild" id="scopeWildBtn">WILD 野生代</button>
+        <button class="seg-btn" data-scope="all" id="scopeAllBtn">全部路线</button>
+      </div>
+      <button class="ctrl-btn" id="refreshBtn" style="display:none">立即刷新</button>
+      <button class="ctrl-btn" id="themeBtn">切换深色</button>
+    </div>
+  </div>
+</nav>
+
+<div id="appRoot"></div>
+
+<script>
+let STORE = __EXPNOTE_PAYLOAD__;
+
+const state = {
+  theme: "light",
+  goalId: STORE.defaultGoalId || (STORE.goals[0]?.id || ""),
+  scope: "wild",
+  selected: { type: "", id: "" },
+  filterMix: "all",
+  filterScene: "",
+  rightTab: "evidence",
+  compare: [],
+  leftFilter: "all",
+};
+
+function currentGoal() {
+  return STORE.goals.find(g => g.id === state.goalId) || STORE.goals[0] || null;
+}
+
+function initSelectionForGoal(g) {
+  if (!g) return;
+  const routes = g.routes || [];
+  const hasWild = routes.some(r => r.isWild);
+  if (!hasWild) state.scope = "all";
+  if (!state.selected.id && routes.length) {
+    const latest = routes[routes.length - 1];
+    state.selected = { type: "route", id: latest.id };
+  }
+  if (state.compare.length < 2 && routes.length >= 2) {
+    const rev = routes.slice().reverse();
+    state.compare = [rev[1].id, rev[0].id];
+  }
+}
+
+function esc(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function statusMeta(r) {
+  if (r.status === "active") return { label: "在研", cls: "pill-blue", color: "var(--blue)" };
+  if (r.status === "candidate") return { label: "待验", cls: "pill-teal", color: "var(--teal)" };
+  if (r.status === "abandoned") return { label: "证伪淘汰", cls: "pill-danger", color: "var(--danger)" };
+  if (r.status === "resolved") return { label: "已跑通", cls: "pill-green", color: "var(--green)" };
+  if (r.isWild) return { label: "奇异标本", cls: "pill-green", color: "var(--green)" };
+  return { label: "历史基线", cls: "pill-neutral", color: "var(--ink-3)" };
+}
+
+function mixBadge(r) {
+  if (r.mix === "blended") return `<span class="pill pill-blue">跨界融合</span>`;
+  if (r.mix === "ext_delta") return `<span class="pill pill-purple">论文 ${r.clues.length} + 武器 ${r.deltas.length}</span>`;
+  if (r.mix === "ext_only") return `<span class="pill pill-amber">论文 ${r.clues.length}</span>`;
+  if (r.mix === "self_hybrid") return `<span class="pill pill-green">自研杂交 ${r.hybrids.join("+")}</span>`;
+  return `<span class="pill pill-neutral">纯自研</span>`;
+}
+
+function computeDirectNeighbors(g, sel) {
+  const rel = new Set();
+  if (!g || !sel || !sel.id) return rel;
+  rel.add(`${sel.type}:${sel.id}`);
+  const rMap = new Map(g.routes.map(r => [r.id, r]));
+  const cMap = new Map(g.clues.map(c => [c.id, c]));
+  const dMap = new Map(g.deltas.map(d => [d.id, d]));
+
+  if (sel.type === "route") {
+    const r = rMap.get(sel.id);
+    if (!r) return rel;
+    r.clues.forEach(c => rel.add(`clue:${c}`));
+    r.deltas.forEach(d => rel.add(`delta:${d}`));
+    r.hybrids.forEach(h => rel.add(`route:${h}`));
+    r.producedDeltas.forEach(d => rel.add(`delta:${d}`));
+    g.routes.filter(x => x.hybrids.includes(r.id)).forEach(x => rel.add(`route:${x.id}`));
+  } else if (sel.type === "clue") {
+    const c = cMap.get(sel.id);
+    if (!c) return rel;
+    if (c.fromClue) rel.add(`clue:${c.fromClue}`);
+    g.clues.filter(x => x.fromClue === c.id).forEach(x => rel.add(`clue:${x.id}`));
+    c.inspired.forEach(rid => rel.add(`route:${rid}`));
+  } else if (sel.type === "delta") {
+    const d = dMap.get(sel.id);
+    if (!d) return rel;
+    if (d.fromId) rel.add(`route:${d.fromId}`);
+    d.usedBy.forEach(rid => rel.add(`route:${rid}`));
+  }
+  return rel;
+}
+
+function orderedClues(g) {
+  const cMap = new Map(g.clues.map(c => [c.id, c]));
+  const byParent = new Map();
+  const roots = [];
+  for (const c of g.clues) {
+    if (c.fromClue && cMap.has(c.fromClue)) {
+      if (!byParent.has(c.fromClue)) byParent.set(c.fromClue, []);
+      byParent.get(c.fromClue).push(c);
+    } else {
+      roots.push(c);
+    }
+  }
+  const out = [];
+  const visit = (c, depth) => {
+    out.push({ c, depth });
+    for (const ch of (byParent.get(c.id) || [])) visit(ch, depth + 1);
+  };
+  for (const rt of roots) visit(rt, 0);
+  if (state.leftFilter === "open_clues") return out.filter(x => x.c.status === "open");
+  if (state.leftFilter === "deltas") return [];
+  return out;
+}
+
+function filteredRoutes(g) {
+  const hasWild = g.routes.some(r => r.isWild);
+  let list = (state.scope === "wild" && hasWild) ? g.routes.filter(r => r.isWild) : g.routes;
+  list = list.slice().reverse();
+  if (state.filterScene) list = list.filter(r => r.scenes.includes(state.filterScene));
+  if (state.filterMix === "blended") list = list.filter(r => r.mix === "blended");
+  else if (state.filterMix === "ext") list = list.filter(r => r.clues.length > 0 || r.deltas.length > 0);
+  else if (state.filterMix === "self") list = list.filter(r => r.clues.length === 0 && r.deltas.length === 0);
+  else if (state.filterMix === "abandoned") list = list.filter(r => r.status === "abandoned");
+  return list;
+}
+
+function renderRightInspector(g) {
+  const rMap = new Map(g.routes.map(r => [r.id, r]));
+  const cMap = new Map(g.clues.map(c => [c.id, c]));
+  const dMap = new Map(g.deltas.map(d => [d.id, d]));
+  const sel = state.selected;
+
+  if (state.rightTab === "compare") {
+    const [idA, idB] = state.compare;
+    const rA = rMap.get(idA), rB = rMap.get(idB);
+    const setA = new Set(rA ? rA.scenes : []), setB = new Set(rB ? rB.scenes : []);
+    const recent = g.routes.filter(r => r.status !== "abandoned").slice(-4).reverse();
+    const presets = [];
+    if (recent.length >= 2) presets.push([recent[1].id, recent[0].id]);
+    if (recent.length >= 3) presets.push([recent[2].id, recent[0].id]);
+    if (recent.length >= 4) presets.push([recent[3].id, recent[1].id]);
+
+    return `
+    <div class="panel-box">
+      <div class="col-head" style="margin-bottom:6px">
+        <span class="col-title">双方案杂交互补对照</span>
+        <div class="mini-filters" style="margin:0">
+          ${presets.map(([x,y]) => {
+            const act = state.compare[0] === x && state.compare[1] === y;
+            return `<button class="f-pill mono ${act?'is-active':''}" data-pair="${x},${y}">${x}×${y}</button>`;
+          }).join("")}
+        </div>
+      </div>
+      ${g.scenes.length ? `
+      <div class="chip-wrap" style="margin-bottom:8px">
+        ${g.scenes.map(sc => {
+          const a = setA.has(sc.id), b = setB.has(sc.id);
+          const tag = a && b ? "双覆盖" : a ? `仅${idA}` : b ? `仅${idB}` : "均缺";
+          const cls = a && b ? "pill-green" : (a || b) ? "pill-blue" : "pill-neutral";
+          return `<span class="pill ${cls} mono">${sc.id}·${tag}</span>`;
+        }).join("")}
+      </div>` : ""}
+      <div class="compare-pair">
+        ${[rA, rB].map(r => {
+          if (!r) return `<div class="cmp-card"><div class="kv-text" style="color:var(--ink-3)">点任意方案详情中的「+ 对比」加入对照</div></div>`;
+          const sm = statusMeta(r);
+          return `<div class="cmp-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px">
+              <button class="id-chip" data-select="route:${r.id}">${r.id} · ${esc(r.short)}</button>
+              <span class="pill ${sm.cls}">${sm.label}</span>
+            </div>
+            <div class="kv-label" style="color:var(--green-ink)">✅ 正向拿到了什么</div>
+            <div class="kv-text" style="font-size:12px;margin-bottom:6px">${esc((r.posEvidence || r.novelty || r.title).slice(0, 165))}${(r.posEvidence || "").length > 165 ? "…" : ""}</div>
+            <div class="kv-label" style="color:var(--danger-ink)">❌ 短板 / 反向边界</div>
+            <div class="kv-text" style="font-size:12px;color:var(--ink-2)">${esc((r.negEvidence || "尚未显式记录反向短板（可用 --neg 记账）").slice(0, 155))}${(r.negEvidence || "").length > 155 ? "…" : ""}</div>
+          </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+  }
+
+  if (!sel || !sel.id) {
+    return `<div class="panel-box"><div class="kv-text" style="color:var(--ink-2)">点击左栏原料（论文/武器）或中栏任意方案，查看它的原料来源、正向收获与反向证据。</div></div>`;
+  }
+
+  if (sel.type === "route") {
+    const r = rMap.get(sel.id);
+    if (!r) return "";
+    const sm = statusMeta(r);
+    const inCmp = state.compare.includes(r.id);
+    return `
+    <div class="panel-box">
+      <div class="col-head" style="margin-bottom:6px">
+        <div class="col-title">
+          <span class="mono">${r.id}</span>
+          <span>${esc(r.short)}</span>
+          <span class="pill ${sm.cls}">${sm.label}</span>
+          ${r.owner ? `<span class="pill pill-blue">${esc(r.owner)}</span>` : ""}
+        </div>
+        <button class="action-btn ${inCmp ? 'is-ghost' : ''}" data-add-cmp="${r.id}">${inCmp ? "已在对比" : "+ 对比"}</button>
+      </div>
+      <div class="kv-text" style="font-size:12px;color:var(--ink-2)">${esc(r.title)}</div>
+
+      <div class="kv-block">
+        <div class="kv-label">本方案原料来源（左缝曲线已标出直接流入）</div>
+        <div class="chip-wrap">
+          ${r.clues.map(c => `<button class="id-chip" data-select="clue:${c}" style="background:var(--amber-tint);color:var(--amber-ink)">论文 ${c}</button>`).join("")}
+          ${r.deltas.map(d => `<button class="id-chip" data-select="delta:${d}" style="background:var(--purple-tint);color:var(--purple-ink)">◈ 武器 ${d}</button>`).join("")}
+          ${r.hybrids.map(h => `<button class="id-chip" data-select="route:${h}" style="background:var(--blue-tint);color:var(--blue-ink)">亲本 ${h}</button>`).join("")}
+          ${(!r.clues.length && !r.deltas.length && !r.hybrids.length) ? `<span class="pill pill-neutral">纯自研方案（无论文或前代武器输入）</span>` : ""}
+        </div>
+      </div>
+
+      <div class="ev-split">
+        <div class="ev-card">
+          <div class="ev-head">
+            <span class="ev-pos-title">✅ 正向证据与回流产出</span>
+            ${r.producedDeltas.length
+              ? r.producedDeltas.map(d => `<button class="pill pill-purple mono" data-select="delta:${d}">已回流 ◈${d}</button>`).join("")
+              : (r.status === "baseline" && r.isWild ? `<span class="pill pill-amber">尚未拆出 D# 回流</span>` : "")}
+          </div>
+          <div class="ev-text">${esc(r.posEvidence || "暂无正向实证结论（可在 log/decide 加 --pos）")}</div>
+        </div>
+
+        <div class="ev-card">
+          <div class="ev-head">
+            <span class="ev-neg-title">❌ 反向证据 / 短板 / 死因边界</span>
+            <span class="pill pill-neutral mono">${r.runs.filter(x => x.effect === "refute").length} refute</span>
+          </div>
+          <div class="ev-text">${esc(r.negEvidence || "尚未显式记录反向短板（可在 log/decide 加 --neg）")}</div>
+        </div>
+      </div>
+
+      ${g.scenes.length ? `
+      <div class="kv-block">
+        <div class="kv-label">考场 S1–S${g.scenes.length} 四态结果（绿=打通 / 红=翻车 / 青=已探针 / 灰=未测）</div>
+        <div class="chip-wrap">
+          ${g.scenes.map(sc => {
+            const st = r.sceneStatus[sc.id] || "";
+            const cls = st === "emerged" ? "pill-green" : (st === "failed" ? "pill-danger" : (st === "probed" ? "pill-teal" : "pill-neutral"));
+            const lbl = st === "emerged" ? "打通" : (st === "failed" ? "翻车" : (st === "probed" ? "已探" : "未测"));
+            return `<button class="pill ${cls} mono" data-scene="${sc.id}" title="${esc(sc.title)}">${sc.id}·${lbl}</button>`;
+          }).join("")}
+        </div>
+      </div>` : ""}
+
+      ${r.novelty ? `<div class="kv-block"><div class="kv-label">提出的核心机制（Novelty）</div><div class="kv-text">${esc(r.novelty)}</div></div>` : ""}
+      ${r.taboo ? `<div class="kv-block"><div class="kv-label">刻意踩碎的教条（Taboo）</div><div class="kv-text">${esc(r.taboo)}</div></div>` : ""}
+      ${r.runs.length ? `
+      <div class="kv-block">
+        <div class="kv-label">实验轮次实录（${r.runs.length} runs）</div>
+        ${r.runs.map(rn => {
+          const cls = rn.effect === "support" ? "pill-green" : (rn.effect === "refute" ? "pill-danger" : "pill-amber");
+          const tags = [
+            ...(rn.emerges || []).map(s => `<span class="pill pill-green mono">+${s}</span>`),
+            ...(rn.fails || []).map(s => `<span class="pill pill-danger mono">-${s}</span>`),
+          ].join(" ");
+          return `<div class="run-row"><span class="pill ${cls} mono">${rn.cost}·${rn.effect.slice(0,3)}</span><span style="flex:1">${tags ? tags + " " : ""}${esc(rn.summary)}</span></div>`;
+        }).join("")}
+      </div>` : ""}
+    </div>`;
+  }
+
+  if (sel.type === "clue") {
+    const c = cMap.get(sel.id);
+    if (!c) return "";
+    const cls = c.status === "dead" ? "pill-danger" : (c.status === "open" ? "pill-teal" : "pill-amber");
+    const lbl = c.status === "dead" ? "水文防重" : (c.status === "open" ? "待消化火种" : `已喂给 ${c.inspired.length} 方案`);
+    return `
+    <div class="panel-box">
+      <div class="col-head" style="margin-bottom:6px">
+        <div class="col-title"><span class="mono">${c.id}</span><span>外部论文原料</span><span class="pill ${cls}">${lbl}</span></div>
+        <span class="mono" style="font-size:11px;color:var(--ink-3)">${esc(c.source)}</span>
+      </div>
+      <div class="kv-text" style="font-weight:600;color:var(--ink-strong)">${esc(c.title)}</div>
+      <div class="kv-block">
+        <div class="kv-label">剥掉包装后的可借机制</div>
+        <div class="kv-text">${esc(c.mechanism || c.note || "暂无机制摘要")}</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">已应用该原料的方案</div>
+        <div class="chip-wrap">
+          ${c.inspired.length ? c.inspired.map(rid => `<button class="id-chip" data-select="route:${rid}" style="background:var(--green-tint);color:var(--green-ink)">${rid} ${esc(rMap.get(rid)?.short || "")}</button>`).join("") : `<span class="pill pill-teal">尚未被方案使用，可直接拿来与自研武器混搭</span>`}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (sel.type === "delta") {
+    const d = dMap.get(sel.id);
+    if (!d) return "";
+    return `
+    <div class="panel-box">
+      <div class="col-head" style="margin-bottom:6px">
+        <div class="col-title"><span class="mono">◈ ${d.id}</span><span>${esc(d.short)}</span><span class="pill pill-purple">${d.status === "active" ? "可复用武器" : "实证资产"}</span></div>
+      </div>
+      <div class="kv-text" style="font-weight:500">${esc(d.title)}</div>
+      <div class="kv-block">
+        <div class="kv-label">回流闭环（产出源 → 复用方案）</div>
+        <div class="chip-wrap">
+          ${d.fromId ? `<button class="id-chip" data-select="route:${d.fromId}" style="background:var(--green-tint);color:var(--green-ink)">← 拆自 ${d.fromId}</button>` : `<span class="pill pill-neutral">跨目标历史资产</span>`}
+          ${d.usedBy.length ? d.usedBy.map(rid => `<button class="id-chip" data-select="route:${rid}" style="background:var(--blue-tint);color:var(--blue-ink)">→ 复用于 ${rid}</button>`).join("") : `<span class="pill pill-neutral">尚无当前目标方案显式复用</span>`}
+        </div>
+      </div>
+      ${d.gain ? `<div class="kv-block"><div class="kv-label">✅ 实证正向增益</div><div class="kv-text">${esc(d.gain)}</div></div>` : ""}
+      ${d.scope ? `<div class="kv-block"><div class="kv-label">❌ 诚实适用边界 / 失效前提</div><div class="kv-text">${esc(d.scope)}</div></div>` : ""}
+      ${d.codeRef ? `<div class="kv-block"><div class="kv-label">源码入口</div><div class="kv-text mono" style="font-size:11.5px">${esc(d.codeRef)}</div></div>` : ""}
+    </div>`;
+  }
+  return "";
+}
+
+function render() {
+  document.documentElement.dataset.theme = state.theme === "dark" ? "dark" : "";
+  document.getElementById("themeBtn").textContent = state.theme === "dark" ? "切换浅色" : "切换深色";
+
+  const syncEl = document.getElementById("syncStatus");
+  if (STORE.liveMode) {
+    syncEl.className = "sync-pill is-live";
+    syncEl.innerHTML = `<span style="width:6px;height:6px;border-radius:99px;background:var(--green)"></span>实时同步 · ${esc(STORE.generatedAt.slice(11))}`;
+    document.getElementById("refreshBtn").style.display = "inline-flex";
+  } else {
+    syncEl.className = "sync-pill";
+    syncEl.textContent = `静态快照 · ${STORE.generatedAt}`;
+    document.getElementById("refreshBtn").style.display = "none";
+  }
+
+  // Goal tabs when multiple goals exist
+  const goalTabs = document.getElementById("goalTabs");
+  if (STORE.goals.length > 1) {
+    goalTabs.style.display = "inline-flex";
+    goalTabs.innerHTML = STORE.goals.map(gl =>
+      `<button class="seg-btn ${gl.id === state.goalId ? 'is-active' : ''}" data-goal="${gl.id}">${esc(gl.id)}·${esc(gl.slug)}</button>`
+    ).join("");
+  } else {
+    goalTabs.style.display = "none";
+  }
+
+  const g = currentGoal();
+  const root = document.getElementById("appRoot");
+  if (!g) {
+    root.innerHTML = `<main class="wrap" style="margin-top:24px"><div class="stage-card" style="text-align:center;padding:48px 20px;color:var(--ink-2)">全局库中暂无科研目标。请先运行 <code class="mono">expnote goal add "研究总目标"</code>。</div></main>`;
+    return;
+  }
+
+  initSelectionForGoal(g);
+  const wildAll = g.routes.filter(r => r.isWild);
+  const basePool = wildAll.length ? wildAll : g.routes;
+  const maxRNum = g.routes[g.routes.length - 1]?.num || 0;
+  const minWildNum = wildAll[0]?.num || 1;
+  document.getElementById("scopeSeg").style.display = wildAll.length ? "inline-flex" : "none";
+  document.getElementById("scopeWildBtn").textContent = `WILD 野生代 (R${minWildNum}–R${maxRNum})`;
+  document.getElementById("scopeAllBtn").textContent = `全部路线 (R1–R${maxRNum})`;
+  document.querySelectorAll("#scopeSeg .seg-btn").forEach(b => b.classList.toggle("is-active", b.dataset.scope === state.scope));
+
+  const blendedCount = basePool.filter(r => r.mix === "blended").length;
+  const openClues = g.clues.filter(c => c.status === "open");
+  const activeDeltas = g.deltas.filter(d => d.fromId);
+  const selfSpecimensNoDelta = basePool.filter(r => r.clues.length === 0 && r.deltas.length === 0 && r.status === "baseline" && r.producedDeltas.length === 0).length;
+  const cc = g.costCounts || { S: 0, M: 0, L: 0 };
+  const lastScenes = g.scenes.slice(-2);
+  const lastScenesTxt = lastScenes.length ? lastScenes.map(sc => `${sc.id}·${sc.probedBy.length}`).join(" / ") : "0";
+  const newestScene = g.scenes[g.scenes.length - 1]?.id || "";
+  const heroQuick = g.routes.slice(-3).reverse();
+
+  const relSet = computeDirectNeighbors(g, state.selected);
+  const hasSel = Boolean(state.selected && state.selected.id);
+  const rowCls = (t, id) => {
+    if (state.selected.type === t && state.selected.id === id) return "is-selected";
+    if (hasSel && relSet.has(`${t}:${id}`)) return "is-related";
+    if (hasSel) return "is-dimmed";
+    return "";
+  };
+
+  const routes = filteredRoutes(g);
+  const cluesOrd = orderedClues(g);
+
+  root.innerHTML = `
+  <header class="hero-banner">
+    <svg class="hero-art" viewBox="0 0 1440 200" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="hg1" cx="84%" cy="18%" r="48%"><stop offset="0%" stop-color="#4dab9a" stop-opacity="0.22"/><stop offset="100%" stop-color="#4dab9a" stop-opacity="0"/></radialGradient>
+        <radialGradient id="hg2" cx="16%" cy="85%" r="40%"><stop offset="0%" stop-color="#e09866" stop-opacity="0.16"/><stop offset="100%" stop-color="#e09866" stop-opacity="0"/></radialGradient>
+      </defs>
+      <rect width="1440" height="200" fill="url(#hg1)"/><rect width="1440" height="200" fill="url(#hg2)"/>
+      <path d="M-20,148 C240,104 420,178 720,126 C1020,74 1210,140 1460,92" fill="none" stroke="rgba(244,242,237,0.08)" stroke-width="1.2"/>
+    </svg>
+    <div class="hero-inner">
+      <div class="brand">
+        <div class="brand-emblem">
+          <div class="brand-emblem-in">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/>
+              <path d="M8.5 7 15.6 10.8"/><path d="M8.5 17 15.6 13.2"/>
+            </svg>
+          </div>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <span class="brand-title">expnote · 科研闭环全局台</span>
+            <span class="mode-chip ${g.mode === 'wild' ? '' : 'is-normal'}">${g.mode === 'wild' ? 'WILD 癫狂求新期' : 'NORMAL 严审赛马期'}</span>
+            <span class="goal-chip mono">${esc(g.id)} · ${esc(g.slug)}</span>
+          </div>
+          <div class="brand-meta">${esc(g.title)}</div>
+        </div>
+      </div>
+      <div class="hero-right">
+        ${heroQuick.map(r => `<button class="hero-pill ${state.selected.id === r.id ? 'is-active' : ''}" data-select="route:${r.id}">最新 ${r.id} ${esc(r.short.slice(0, 10))}</button>`).join("")}
+        <button class="hero-pill ${!state.selected.id ? 'is-active' : ''}" data-clear-sel="1">清除聚焦</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="kpi-strip">
+      <button class="kpi-tile" data-left-filter="all">
+        <div class="kpi-head">
+          <span class="kpi-name"><span class="kpi-dot" style="background:var(--amber)"></span>① 统一原料池</span>
+          <span class="pill pill-teal num">${openClues.length} 待消化</span>
+        </div>
+        <div class="kpi-val num">${g.clues.length} <span style="font-size:14px;font-weight:500;color:var(--ink-2)">论文 + ${g.deltas.length} 武器</span></div>
+        <div class="kpi-sub">${openClues.length ? '待消化 ' + openClues.map(c => c.id).join('/') : '论文已全部转化'} · 拆出 ${activeDeltas.map(d => d.id).join('/') || '0'}</div>
+      </button>
+
+      <button class="kpi-tile" data-mix="all">
+        <div class="kpi-head">
+          <span class="kpi-name"><span class="kpi-dot" style="background:var(--green)"></span>② 统一方案池</span>
+          <span class="pill pill-danger num">${basePool.filter(r => r.status === "abandoned").length} 证伪</span>
+        </div>
+        <div class="kpi-val num">${basePool.filter(r => r.status === "baseline").length} <span style="font-size:14px;font-weight:500;color:var(--ink-2)">标本 / ${basePool.length} 方案</span></div>
+        <div class="kpi-sub">在研 ${basePool.filter(r => r.status === "active").length} · 待验点子 ${basePool.filter(r => r.status === "candidate").length}</div>
+      </button>
+
+      <button class="kpi-tile" data-mix="blended">
+        <div class="kpi-head">
+          <span class="kpi-name"><span class="kpi-dot" style="background:${blendedCount === 0 ? 'var(--danger)' : 'var(--blue)'}"></span>外源 × 自研跨界融合</span>
+          <span class="pill ${blendedCount === 0 ? 'pill-danger' : 'pill-green'}">${blendedCount === 0 ? '孤岛提醒' : '已合流'}</span>
+        </div>
+        <div class="kpi-val num" style="color:${blendedCount === 0 ? 'var(--danger-ink)' : 'var(--ink-strong)'}">${blendedCount} <span style="font-size:14px;font-weight:500;color:var(--ink-2)">/ ${basePool.length} 方案</span></div>
+        <div class="kpi-sub">${selfSpecimensNoDelta > 0 ? `自研 ${selfSpecimensNoDelta} 标本尚未拆出 D# 回流` : '论文与自研原语共享原料池'}</div>
+      </button>
+
+      <button class="kpi-tile" data-scene="${newestScene}">
+        <div class="kpi-head">
+          <span class="kpi-name"><span class="kpi-dot" style="background:var(--teal)"></span>③ 考场与盲区</span>
+          <span class="pill pill-teal num">${g.scenes.length} 考题</span>
+        </div>
+        <div class="kpi-val num">${lastScenesTxt}</div>
+        <div class="kpi-sub">绿打通 · 红翻车 · 青已探 · 灰未测</div>
+      </button>
+
+      <button class="kpi-tile" data-clear-sel="1">
+        <div class="kpi-head">
+          <span class="kpi-name"><span class="kpi-dot" style="background:var(--blue)"></span>累计实验投入</span>
+          <span class="pill pill-neutral num">全量</span>
+        </div>
+        <div class="kpi-val num">${g.totalRuns} <span style="font-size:14px;font-weight:500;color:var(--ink-2)">runs</span></div>
+        <div class="kpi-sub mono">${cc.S || 0}S + ${cc.M || 0}M + ${cc.L || 0}L</div>
+      </button>
+    </section>
+
+    <div class="loop-bar">
+      <div class="loop-steps">
+        <span><strong>① 统一原料池</strong>（外部论文 C# + 自研武器 D# 自由混搭）</span>
+        <span class="loop-arrow">──▶</span>
+        <span><strong>② 提出并验证方案 R#</strong>（左缝 1-hop 清晰流向）</span>
+        <span class="loop-arrow">──▶</span>
+        <span><strong>③ 正向产出 / 反向证据</strong>（正向拆 D# 回流 · 反向立新考题 S#）</span>
+      </div>
+      <span style="font-size:11.5px;color:var(--ink-3)">绿虚线 = 拆出回流 · 紫线 = 复用武器 · 琥珀线 = 论文激发 · 蓝弧 = 亲本杂交</span>
+    </div>
+
+    <section class="stage-card" id="flowStage">
+      <svg class="flow-svg" id="flowSvg"></svg>
+      <div class="cols-3">
+        <!-- COL 1: UNIFIED INGREDIENT POOL -->
+        <div class="col-left">
+          <div class="col-head">
+            <span class="col-title">① 原料池（论文 × 武器）</span>
+            <div class="mini-filters" style="margin:0">
+              <button class="f-pill ${state.leftFilter==='all'?'is-active':''}" data-left-filter="all">全部</button>
+              <button class="f-pill ${state.leftFilter==='deltas'?'is-active':''}" data-left-filter="deltas">仅武器</button>
+              <button class="f-pill ${state.leftFilter==='open_clues'?'is-active':''}" data-left-filter="open_clues">待消化</button>
+            </div>
+          </div>
+
+          <div class="grp-head">
+            <span>◈ 自研拆出武器库（正向可复用积木）</span>
+            <span class="col-sub">${g.deltas.length} 件</span>
+          </div>
+          <div class="row-list">
+            ${g.deltas.length ? g.deltas.map(d => `
+              <button class="node-row ${rowCls('delta', d.id)}" data-select="delta:${d.id}" data-anchor="delta:${d.id}">
+                <div class="row-main">
+                  <div class="row-top">
+                    <span class="kpi-dot" style="background:${d.fromId ? 'var(--purple)' : 'var(--amber)'}"></span>
+                    <span class="row-id">${d.id}</span>
+                    <span class="row-name">${esc(d.short)}</span>
+                  </div>
+                  <div class="row-meta">${d.fromId ? `回流自 ${d.fromId} · 复用 ${d.usedBy.length} 次` : `跨目标实证 · 复用 ${d.usedBy.length} 次`}</div>
+                </div>
+                <span class="pill ${d.fromId ? 'pill-purple' : 'pill-amber'}">${d.fromId ? '×'+d.usedBy.length : '实证'}</span>
+              </button>
+            `).join("") : `<div class="panel-box" style="font-size:12px;color:var(--ink-3)">暂无拆出武器；封存有效标本后可用 <code class="mono">expnote delta ... --from R#</code> 回流。</div>`}
+          </div>
+          ${selfSpecimensNoDelta >= 3 ? `
+          <div class="gap-note">
+            武器回流提醒：已有 <strong>${selfSpecimensNoDelta} 个</strong>纯自研奇异标本尚未拆出 D# 放回原料池，拆出后所有后续方案可直接混搭复用。
+          </div>` : ""}
+
+          ${cluesOrd.length ? `
+          <div class="grp-head" style="margin-top:6px">
+            <span>🔎 外部论文线索（按引文树缩进）</span>
+            <span class="col-sub">${cluesOrd.length} 篇</span>
+          </div>
+          <div class="row-list">
+            ${cluesOrd.map(({ c, depth }) => {
+              const dot = c.status === "dead" ? "var(--danger)" : (c.status === "open" ? "var(--teal)" : "var(--amber)");
+              const badgeCls = c.status === "dead" ? "pill-danger" : (c.status === "open" ? "pill-teal" : "pill-amber");
+              const badgeTxt = c.status === "dead" ? "水文" : (c.status === "open" ? "待消化" : "→" + c.inspired.length);
+              return `
+              <button class="node-row ${depth > 0 ? 'is-indented' : ''} ${rowCls('clue', c.id)}" data-select="clue:${c.id}" data-anchor="clue:${c.id}">
+                <div class="row-main">
+                  <div class="row-top">
+                    <span class="kpi-dot" style="background:${dot}"></span>
+                    <span class="row-id">${c.id}</span>
+                    <span class="row-name">${esc(c.short)}</span>
+                  </div>
+                  <div class="row-meta">${c.fromClue ? `↳ ${c.relation} ${c.fromClue} · ` : ''}${esc(c.field || '未标学科')}</div>
+                </div>
+                <span class="pill ${badgeCls} mono">${badgeTxt}</span>
+              </button>`;
+            }).join("")}
+          </div>` : ""}
+        </div>
+
+        <!-- COL 2: UNIFIED PROPOSAL STREAM -->
+        <div class="col-mid">
+          <div class="col-head">
+            <span class="col-title">② 提出方案与实验载体（R# 统一池）</span>
+            <span class="col-sub">${routes.length} 条</span>
+          </div>
+          <div class="mini-filters">
+            ${[
+              ["all", "全部方案"],
+              ["blended", `跨界融合 (${blendedCount})`],
+              ["ext", "含论文/武器"],
+              ["self", "纯自研/杂交"],
+              ["abandoned", "证伪淘汰"],
+            ].map(([k, lbl]) => `<button class="f-pill ${state.filterMix === k ? 'is-active' : ''}" data-mix="${k}">${lbl}</button>`).join("")}
+            ${state.filterScene ? `<button class="f-pill is-active" data-scene="">考场: ${state.filterScene} ×</button>` : ""}
+          </div>
+
+          <div class="row-list">
+            ${routes.length ? routes.map(r => {
+              const sm = statusMeta(r);
+              return `
+              <button class="node-row ${rowCls('route', r.id)}" data-select="route:${r.id}" data-anchor="route:${r.id}">
+                <div class="row-main">
+                  <div class="row-top">
+                    <span class="kpi-dot" style="background:${sm.color}"></span>
+                    <span class="row-id">${r.id}</span>
+                    <span class="row-name">${esc(r.short)}</span>
+                  </div>
+                  <div class="row-meta">
+                    ${mixBadge(r)}
+                    ${r.producedDeltas.length ? `<span class="pill pill-purple mono">产出 ${r.producedDeltas.join(",")}</span>` : ""}
+                    <span class="mono">${r.runs.length}r</span>
+                  </div>
+                </div>
+                <div class="row-right">
+                  <span class="pill ${sm.cls}">${sm.label}</span>
+                  ${g.scenes.length ? `
+                  <div class="scene-dots">
+                    ${g.scenes.map(sc => {
+                      const stVal = r.sceneStatus[sc.id] || "";
+                      const stCls = stVal ? `is-${stVal}` : "";
+                      const foc = state.filterScene === sc.id && stVal;
+                      const stName = stVal === "emerged" ? "打通" : (stVal === "failed" ? "翻车" : (stVal === "probed" ? "已探针" : "未测"));
+                      return `<span class="scene-cell ${stCls} ${foc ? 'is-focus' : ''}" title="${sc.id} (${stName}): ${esc(sc.title)}"></span>`;
+                    }).join("")}
+                  </div>` : ""}
+                </div>
+              </button>`;
+            }).join("") : `<div class="panel-box" style="text-align:center;color:var(--ink-2)">当前筛选下暂无方案。</div>`}
+          </div>
+        </div>
+
+        <!-- COL 3: SCENES + POSITIVE/NEGATIVE EVIDENCE -->
+        <div class="col-right">
+          <div class="right-sticky">
+            ${g.scenes.length ? `
+            <div class="panel-box">
+              <div class="col-head" style="margin-bottom:6px">
+                <span class="col-title">③ 现实考场 S1–S${g.scenes.length}（点击反筛 · 零连线）</span>
+                ${state.filterScene ? `<button class="action-btn is-ghost" data-scene="">清除</button>` : ""}
+              </div>
+              <div class="scene-grid">
+                ${g.scenes.map(sc => {
+                  const pct = Math.min(100, Math.round((sc.probedBy.length / Math.max(1, basePool.length)) * 100));
+                  const on = state.filterScene === sc.id;
+                  return `
+                  <button class="scene-row ${on ? 'is-active' : ''}" data-scene="${on ? '' : sc.id}" title="${esc(sc.title)}">
+                    <div class="scene-row-left">
+                      <span class="mono" style="font-size:11.5px;font-weight:700;color:var(--teal-ink);flex-shrink:0">${sc.id}</span>
+                      <span class="scene-row-title">${esc(sc.title)}</span>
+                    </div>
+                    <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
+                      <span class="mono" style="font-size:11px;color:var(--ink-3)">${sc.probedBy.length}种</span>
+                      <div class="scene-bar"><div class="scene-bar-in" style="width:${pct}%"></div></div>
+                    </div>
+                  </button>`;
+                }).join("")}
+              </div>
+            </div>` : ""}
+
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                <div class="seg">
+                  <button class="seg-btn ${state.rightTab==='evidence'?'is-active':''}" data-right-tab="evidence">实验证据（正 / 反）</button>
+                  <button class="seg-btn ${state.rightTab==='compare'?'is-active':''}" data-right-tab="compare">双方案杂交对照</button>
+                </div>
+                ${hasSel ? `<button class="action-btn is-ghost" data-clear-sel="1">取消选中</button>` : ""}
+              </div>
+              ${renderRightInspector(g)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>`;
+
+  bindEvents(g);
+  requestAnimationFrame(() => drawCleanConnections(g));
+}
+
+function drawCleanConnections(g) {
+  const stage = document.getElementById("flowStage");
+  const svg = document.getElementById("flowSvg");
+  if (!stage || !svg || !g) return;
+  const sRect = stage.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${sRect.width} ${sRect.height}`);
+
+  const anchors = new Map();
+  stage.querySelectorAll("[data-anchor]").forEach(el => {
+    const r = el.getBoundingClientRect();
+    anchors.set(el.dataset.anchor, {
+      left: r.left - sRect.left,
+      right: r.right - sRect.left,
+      midY: r.top - sRect.top + r.height / 2,
+    });
+  });
+
+  const defs = `
+    <defs>
+      <marker id="ma-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--amber)"/></marker>
+      <marker id="ma-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--purple)"/></marker>
+      <marker id="ma-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--green)"/></marker>
+      <marker id="ma-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--blue)"/></marker>
+    </defs>`;
+
+  const paths = [];
+  const sel = state.selected;
+  const rMap = new Map(g.routes.map(r => [r.id, r]));
+  const cMap = new Map(g.clues.map(c => [c.id, c]));
+  const dMap = new Map(g.deltas.map(d => [d.id, d]));
+
+  const drawL2M = (leftKey, midKey, color, marker, dashed = false, sw = 2.0, op = 0.88) => {
+    const a = anchors.get(leftKey), b = anchors.get(midKey);
+    if (!a || !b) return;
+    const x1 = a.right + 2, y1 = a.midY, x2 = b.left - 3, y2 = b.midY;
+    const c1 = x1 + (x2 - x1) * 0.45, c2 = x2 - (x2 - x1) * 0.45;
+    paths.push(`<path d="M${x1},${y1} C${c1},${y1} ${c2},${y2} ${x2},${y2}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" ${dashed?'stroke-dasharray="4 3"':''} marker-end="url(#${marker})"/>`);
+  };
+  const drawM2L = (midKey, leftKey, color, marker, sw = 2.0, op = 0.92) => {
+    const a = anchors.get(midKey), b = anchors.get(leftKey);
+    if (!a || !b) return;
+    const x1 = a.left - 2, y1 = a.midY, x2 = b.right + 3, y2 = b.midY;
+    const midX = (x1 + x2) / 2;
+    paths.push(`<path d="M${x1},${y1} C${midX},${y1} ${midX},${y2} ${x2},${y2}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" stroke-dasharray="3 2" marker-end="url(#${marker})"/>`);
+  };
+  const drawHybridArc = (parentKey, childKey) => {
+    const a = anchors.get(parentKey), b = anchors.get(childKey);
+    if (!a || !b) return;
+    const x = a.left - 2;
+    const span = Math.abs(b.midY - a.midY);
+    const bulge = Math.min(46, Math.max(22, span * 0.24));
+    paths.push(`<path d="M${x},${a.midY} C${x - bulge},${a.midY} ${x - bulge},${b.midY} ${x - 2},${b.midY}" fill="none" stroke="var(--blue)" stroke-width="2.1" opacity="0.92" marker-end="url(#ma-blue)"/>`);
+  };
+
+  if (!sel || !sel.id) {
+    for (const r of filteredRoutes(g)) {
+      for (const did of r.deltas) drawL2M(`delta:${did}`, `route:${r.id}`, "var(--purple)", "ma-purple", false, 1.3, 0.35);
+    }
+  } else if (sel.type === "route") {
+    const r = rMap.get(sel.id);
+    if (r) {
+      r.clues.forEach(cid => drawL2M(`clue:${cid}`, `route:${r.id}`, "var(--amber)", "ma-amber", true, 1.85, 0.86));
+      r.deltas.forEach(did => drawL2M(`delta:${did}`, `route:${r.id}`, "var(--purple)", "ma-purple", false, 2.2, 0.94));
+      r.producedDeltas.forEach(did => drawM2L(`route:${r.id}`, `delta:${did}`, "var(--green)", "ma-green", 2.1, 0.94));
+      r.hybrids.forEach(hid => drawHybridArc(`route:${hid}`, `route:${r.id}`));
+      g.routes.filter(x => x.hybrids.includes(r.id)).forEach(ch => drawHybridArc(`route:${r.id}`, `route:${ch.id}`));
+    }
+  } else if (sel.type === "clue") {
+    const c = cMap.get(sel.id);
+    if (c) c.inspired.forEach(rid => drawL2M(`clue:${c.id}`, `route:${rid}`, "var(--amber)", "ma-amber", false, 2.1, 0.92));
+  } else if (sel.type === "delta") {
+    const d = dMap.get(sel.id);
+    if (d) {
+      if (d.fromId) drawM2L(`route:${d.fromId}`, `delta:${d.id}`, "var(--green)", "ma-green", 2.1, 0.94);
+      d.usedBy.forEach(rid => drawL2M(`delta:${d.id}`, `route:${rid}`, "var(--purple)", "ma-purple", false, 2.2, 0.94));
+    }
+  }
+
+  svg.innerHTML = defs + paths.join("");
+}
+
+function bindEvents(g) {
+  document.querySelectorAll("[data-select]").forEach(el => {
+    el.addEventListener("click", () => {
+      const [type, id] = el.dataset.select.split(":");
+      state.selected = { type, id };
+      state.rightTab = "evidence";
+      render();
+    });
+  });
+  document.querySelectorAll("[data-clear-sel]").forEach(el => {
+    el.addEventListener("click", () => { state.selected = { type: "", id: "" }; render(); });
+  });
+  document.querySelectorAll("[data-mix]").forEach(el => {
+    el.addEventListener("click", () => { state.filterMix = el.dataset.mix; render(); });
+  });
+  document.querySelectorAll("[data-scene]").forEach(el => {
+    el.addEventListener("click", () => { state.filterScene = el.dataset.scene; render(); });
+  });
+  document.querySelectorAll("[data-left-filter]").forEach(el => {
+    el.addEventListener("click", () => { state.leftFilter = el.dataset.leftFilter; render(); });
+  });
+  document.querySelectorAll("[data-right-tab]").forEach(el => {
+    el.addEventListener("click", () => { state.rightTab = el.dataset.rightTab; render(); });
+  });
+  document.querySelectorAll("[data-add-cmp]").forEach(el => {
+    el.addEventListener("click", () => {
+      const id = el.dataset.addCmp;
+      if (!state.compare.includes(id)) state.compare = [state.compare[1] || state.compare[0] || id, id];
+      state.rightTab = "compare";
+      render();
+    });
+  });
+  document.querySelectorAll("[data-pair]").forEach(el => {
+    el.addEventListener("click", () => { state.compare = el.dataset.pair.split(","); render(); });
+  });
+  document.querySelectorAll("[data-goal]").forEach(el => {
+    el.addEventListener("click", () => {
+      state.goalId = el.dataset.goal;
+      state.selected = { type: "", id: "" };
+      state.compare = [];
+      state.filterScene = "";
+      state.filterMix = "all";
+      render();
+    });
+  });
+}
+
+document.getElementById("themeBtn").addEventListener("click", () => {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  render();
+});
+document.querySelectorAll("#scopeSeg .seg-btn").forEach(b => {
+  b.addEventListener("click", () => { state.scope = b.dataset.scope; render(); });
+});
+window.addEventListener("resize", () => drawCleanConnections(currentGoal()));
+
+async function pollLiveStore(force = false) {
+  if (!STORE.liveMode) return;
+  try {
+    const resp = await fetch("/api/store", { cache: "no-store" });
+    if (!resp.ok) return;
+    const next = await resp.json();
+    if (force || next.updatedAt !== STORE.updatedAt) {
+      STORE = next;
+      render();
+    } else {
+      const syncEl = document.getElementById("syncStatus");
+      if (syncEl) syncEl.innerHTML = `<span style="width:6px;height:6px;border-radius:99px;background:var(--green)"></span>实时同步 · ${esc(next.generatedAt.slice(11))}`;
+    }
+  } catch (_) {}
+}
+
+document.getElementById("refreshBtn").addEventListener("click", () => pollLiveStore(true));
+if (STORE.liveMode) {
+  setInterval(() => pollLiveStore(false), 3000);
+}
+
+render();
+</script>
+</body>
+</html>

@@ -1209,7 +1209,7 @@ func (v *GoalView) BudgetHints() []string {
 
 	switch phase {
 	case PhaseWild:
-		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！允许第一版总分暂输十年 SOTA，只验三条生命体征：①真活了(不NaN/不坍缩/loss真降) ②有反常识奇异信号 ③非换皮乐高。活且怪则 freeze 收进奇异标本库或用 --hybrid 跨物种暴力杂交，没活速杀！", v.EffectiveMaxRouteRuns()))
+		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！外部论文 C# 与自研武器 D# 属于同一个统一原料池，鼓励自由混搭或 --hybrid 跨界杂交；只验三条生命体征：①真活了 ②有反常识奇异信号 ③非换皮乐高，活且怪则 freeze（可拆 --pos/--neg），没活速杀！", v.EffectiveMaxRouteRuns()))
 		if ideaCount > 0 {
 			hints = append(hints, fmt.Sprintf("多话题并发协作：当前点子池有 %d 个待验新物种——发散会话用 expnote idea 持续投喂，实验会话先 expnote claim <R#> --by <名> 认领再开跑，避免撞车。", ideaCount))
 		}
@@ -1219,6 +1219,14 @@ func (v *GoalView) BudgetHints() []string {
 				hints = append(hints, fmt.Sprintf("外部熵源提醒：最近连续 %d 个新物种均未挂外部论文线索（全靠内部脑内发散），谨防近亲繁殖！当前线索池有 %d 条待消化线索，建议参考下方 [EXTERNAL CLUES] 或用 expnote scout --refs/--cited 顺藤摸瓜后再立新物种（idea --clues C#）。", streak, openCount))
 			} else {
 				hints = append(hints, fmt.Sprintf("外部熵源提醒：最近连续 %d 个新物种均未挂外部论文线索（全靠内部脑内发散），谨防近亲繁殖！建议先用 expnote scout \"关键词\" --cat q-bio.NC,cond-mat.dis-nn 扫一轮跨学科前沿论文并沿 --refs/--cited 挖“论文的论文”。", streak))
+			}
+		}
+		if unextracted, blended, hasBoth := v.WildIngredientGaps(); hasBoth {
+			if unextracted >= 3 {
+				hints = append(hints, fmt.Sprintf("武器回流提醒：已有 %d 个纯自研奇异标本尚未拆出可复用武器 D# 回流原料池，建议将独立有效的自研原语用 expnote delta \"...\" --from R# 沉淀，供所有后续方案直接混搭。", unextracted))
+			}
+			if blended == 0 {
+				hints = append(hints, "跨界融合提醒：当前外部论文方案与纯自研方案尚无 1 例跨界融合（两头各自演化）；论文 C# 与自研原语/武器 D# 属于同一原料池，建议尝试将强自研标本与外部论文/武器跨界杂交（route --clues C# --deltas D# --hybrid \"R?+R?\"）。")
 			}
 		}
 		hints = append(hints, "冷面证伪官(codex)在 WILD 模式下禁止因“总分暂输 SOTA”枪毙新物种，专门负责扒皮假创新/换皮乐高与查泄漏/NaN；孵出真异端标本后用 expnote mode normal 切回严审打榜。")
@@ -1327,14 +1335,17 @@ afterSparkHint:
 }
 
 type LogOptions struct {
-	ItemID  string
-	Summary string
-	Effect  string
-	Cost    string
-	Scenes  string
-	Emerges string
-	By      string
-	Resolve bool
+	ItemID   string
+	Summary  string
+	Effect   string
+	Cost     string
+	Scenes   string
+	Emerges  string
+	Fails    string
+	Positive string
+	Negative string
+	By       string
+	Resolve  bool
 }
 
 type LogResult struct {
@@ -1344,6 +1355,72 @@ type LogResult struct {
 	BudgetWarning   string
 	ClaimNotice     string
 	EmergedScenes   []string
+	FailedScenes    []string
+}
+
+// HasExtractedDelta reports whether at least one global Delta was extracted from itemID.
+func (v *GoalView) HasExtractedDelta(itemID string) bool {
+	target := strings.ToUpper(strings.TrimSpace(itemID))
+	if target == "" {
+		return false
+	}
+	for _, d := range v.Store.Deltas {
+		if strings.EqualFold(strings.TrimSpace(d.FromID), target) && d.Status != DeltaRetired {
+			return true
+		}
+	}
+	return false
+}
+
+// WildIngredientGaps inspects wild routes to detect unextracted self-evolved specimens
+// and zero cross-blending between external paper clues and self-evolved primitives.
+func (v *GoalView) WildIngredientGaps() (unextractedSelfSpecimens int, blendedCount int, hasBothSides bool) {
+	extRoutes := make(map[string]bool)
+	selfRoutes := make(map[string]bool)
+	for _, r := range v.Routes() {
+		if r.Novelty == "" && r.Taboo == "" && r.Hybrid == "" {
+			continue
+		}
+		if len(r.Clues) > 0 || len(r.UsesDeltas) > 0 {
+			extRoutes[strings.ToUpper(r.ID)] = true
+		} else {
+			selfRoutes[strings.ToUpper(r.ID)] = true
+			if r.Status == StatusBaseline && !v.HasExtractedDelta(r.ID) {
+				unextractedSelfSpecimens++
+			}
+		}
+	}
+	if len(extRoutes) == 0 || len(selfRoutes) == 0 {
+		return unextractedSelfSpecimens, 0, false
+	}
+	hasBothSides = true
+	for _, r := range v.Routes() {
+		if len(r.Clues) == 0 {
+			continue
+		}
+		// Check if this clue-using route also blends a self-evolved parent or self-extracted delta.
+		usesSelf := false
+		for _, tok := range strings.FieldsFunc(strings.ToUpper(r.Hybrid), func(ch rune) bool {
+			return !((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+		}) {
+			if selfRoutes[tok] {
+				usesSelf = true
+				break
+			}
+		}
+		if !usesSelf {
+			for _, did := range r.UsesDeltas {
+				if d := v.Store.FindDelta(did); d != nil && selfRoutes[strings.ToUpper(strings.TrimSpace(d.FromID))] {
+					usesSelf = true
+					break
+				}
+			}
+		}
+		if usesSelf {
+			blendedCount++
+		}
+	}
+	return unextractedSelfSpecimens, blendedCount, hasBothSides
 }
 
 func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
@@ -1399,10 +1476,19 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	failedScenes, err := v.Store.ParseSceneIDs(opts.Fails)
+	if err != nil {
+		return nil, err
+	}
 	if len(emergedScenes) > 0 && effect != EffectSupport {
 		return nil, fmt.Errorf("--emerges 只能与 --effect support 搭配使用（只有正向实验证据才能确认场景已涌现）")
 	}
-	allRunScenes := mergeSceneIDs(probedScenes, emergedScenes)
+	for _, eid := range emergedScenes {
+		if containsID(failedScenes, eid) {
+			return nil, fmt.Errorf("场景 %s 不能在同一次记录中同时标为 --emerges 与 --fails", eid)
+		}
+	}
+	allRunScenes := mergeSceneIDs(mergeSceneIDs(probedScenes, emergedScenes), failedScenes)
 
 	var budgetWarning string
 	if v.IsWild() && (cost == CostM || cost == CostL) {
@@ -1430,9 +1516,16 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		Resolved:  opts.Resolve,
 		Scenes:    allRunScenes,
 		Emerges:   emergedScenes,
+		Fails:     failedScenes,
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+	if posText := strings.TrimSpace(opts.Positive); posText != "" {
+		it.Positive = posText
+	}
+	if negText := strings.TrimSpace(opts.Negative); negText != "" {
+		it.Negative = negText
+	}
 
 	var claimNotice string
 	ownerTarget := it
@@ -1545,6 +1638,7 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		BudgetWarning:   budgetWarning,
 		ClaimNotice:     claimNotice,
 		EmergedScenes:   emergedScenes,
+		FailedScenes:    failedScenes,
 	}, nil
 }
 
@@ -1583,6 +1677,8 @@ type DecideOptions struct {
 	StopIf   string
 	Reason   string
 	Lesson   string
+	Positive string
+	Negative string
 	By       string
 }
 
@@ -1594,15 +1690,29 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 	action := normalizeDecisionAction(opts.Action)
 	reason := strings.TrimSpace(opts.Reason)
 	lesson := strings.TrimSpace(opts.Lesson)
+	posText := strings.TrimSpace(opts.Positive)
+	negText := strings.TrimSpace(opts.Negative)
 	if action == DecisionAbandon || action == DecisionFreeze {
+		if lesson == "" {
+			var parts []string
+			if posText != "" {
+				parts = append(parts, "正向: "+posText)
+			}
+			if negText != "" {
+				parts = append(parts, "反向/短板: "+negText)
+			}
+			if len(parts) > 0 {
+				lesson = strings.Join(parts, "；")
+			}
+		}
 		if lesson == "" {
 			lesson = reason
 		}
 		if lesson == "" {
 			if action == DecisionFreeze {
-				return nil, fmt.Errorf("封存路线为赛马基线必须通过 --lesson 写明当前实测战绩与架构天花板")
+				return nil, fmt.Errorf("封存路线为赛马基线/奇异标本必须通过 --lesson（或 --pos / --neg）写明实测战绩与短板天花板")
 			}
-			return nil, fmt.Errorf("排除路线/放弃攻关必须通过 --lesson 写明死因教训（避免日后重复踩坑）")
+			return nil, fmt.Errorf("排除路线/放弃攻关必须通过 --lesson（或 --neg）写明死因教训（避免日后重复踩坑）")
 		}
 		if reason == "" {
 			reason = lesson
@@ -1709,6 +1819,12 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 		}
 		it.Status = StatusBaseline
 		it.Lesson = lesson
+		if posText != "" {
+			it.Positive = posText
+		}
+		if negText != "" {
+			it.Negative = negText
+		}
 		it.Probation = false
 		it.ReviewRequired = false
 		it.ReviewReason = ""
@@ -1725,6 +1841,14 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 		}
 		it.Status = StatusAbandoned
 		it.Lesson = lesson
+		if posText != "" {
+			it.Positive = posText
+		}
+		if negText != "" {
+			it.Negative = negText
+		} else if it.Negative == "" {
+			it.Negative = lesson
+		}
 		it.Probation = false
 		it.ReviewRequired = false
 		it.ReviewReason = ""

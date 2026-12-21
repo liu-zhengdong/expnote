@@ -40,8 +40,9 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
    - **Kill Cheap First**：优先验证「致命程度 / 验证成本」最高的命门前提。
    - **三档解锁禁越级**：`S`（快探针/反例）→ `M`（中等开发对照）→ `L`（长程/正式卷，须已过 `S/M` 且已接回端到端）。
    - **防退化铁律**：`S/M/L` 是各技术路线自身的缩放尺度，严禁因单核 CPU 跑得快而把需要训练的神经架构路线长期排后，或将真考题降维成低维传统 ML 玩具。
-3. **跑完立刻如实记账**：运行 `expnote log <R#|F#> "做了什么与结果" --effect support|refute|inconclusive --cost S|M|L [--scenes S#] [--emerges S#] [--resolve]`。
+3. **跑完立刻如实记账**：运行 `expnote log <R#|F#> "做了什么与结果" --effect support|refute|inconclusive --cost S|M|L [--scenes S#] [--emerges S#] [--fails S#] [--pos "..."] [--neg "..."] [--resolve]`。
    - 普通 `--effect support` 不释放矛盾深度；只有证据足够确认矛盾已解决时才加 `--resolve`。
+   - 推荐用 `--emerges S#` 记正向打通的考题、`--fails S#` 记反向翻车的考题，用 `--pos` / `--neg` 分离正向收获与反向短板边界（`decide freeze/abandon` 同样支持 `--pos` / `--neg`）。
 4. **触线返回退出码 `2` 时必须显式表态（三阶自发防陷入体系）**：
    - **一阶（补丁深度/连败）**：矛盾深度达上限（默认 `3`）或同节点连续无进展达上限（默认 `3`）→ 必须 `decide` 选择 `continue` / `switch` / `backtrack` / `freeze` / `abandon`。
    - **二阶（单路线硬封顶，默认 `4` 轮）**：`0->1` 期单路线累计探索达 `max_route_runs`（默认 `4`）时**剥夺自批 `continue` 续命权**，必须 `decide R# freeze --lesson "实测战绩与架构天花板"` 封存为赛马基线（或 `abandon`），换结构不同的新路线赛马。
@@ -57,8 +58,9 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
 
 1. **反平庸乐高硬门禁（覆盖活跃路线与点子池）**：立活跃新物种或往点子池投喂想法（`expnote idea` / `route --candidate`）均强制填写 `--novelty`（剥掉现成模块名后真正新造了什么数学/物理计算动力学）与 `--taboo`（故意踩碎的主流教条），可选 `--hybrid "R1+R3"` 标明跨物种暴力杂交来源。
 2. **2 轮 S 档闪电验「3 条生命体征」（允许暂输 SOTA）**：单物种配额压至 `2` 轮 S 档，只验：①真活了（不 NaN/不坍缩/loss 真在学）②有反常识奇异信号 ③非换皮乐高。
-3. **奇异标本库、双轨挑衅与外部论文寻迹（打破内部空转）**：
-   - `2` 轮内活且有奇异信号立刻 `decide R# freeze --lesson "体征与奇异信号"` 收进 `[SPECIMENS & BASELINES]`（`🧬`）供跨物种杂交；没活或换皮立刻 `abandon` 速杀；
+3. **统一原料池、奇异标本回流与外部论文寻迹（打破内部空转与双线孤岛）**：
+   - **外部论文 `C#` 与自研拆出武器 `D#` 属于同一个统一原料池**，不人为割裂为「纯自研线」与「外源论文线」两座孤岛：立新方案时鼓励自由跨界混搭（同时挂 `--clues C#` + `--deltas D#` 或 `--hybrid`）。
+   - `2` 轮内活且有奇异信号立刻 `decide R# freeze --pos "正向体征" --neg "短板边界"`（兼容 `--lesson`）收进 `[SPECIMENS & BASELINES]`（`🧬`），并顺手将独立有效的原语 `expnote delta "..." --from R#` 拆回统一原料池供所有后续方案复用；没活或换皮立刻 `abandon` 速杀；
    - **三路外部寻迹（`expnote scout`）**：
      1. **跨学科前沿直扫**：用物理/神经/动力系统基础词（而非 AI 顶会黑话）扫 arXiv 非纯 AI 板块，如 `expnote scout "synaptic plasticity" --cat q-bio.NC,cond-mat.dis-nn,nlin.AO`；
      2. **顺藤摸瓜挖「论文的论文」**：对任意种子论文或已有 `C#`，用 `expnote scout --refs <id|C#> --sort oldest|cited|recent` 往回挖原始动力学根论文，用 `--cited <id|C#> --sort recent|cited` 往前追最新魔改与反驳，用 `--related <id|C#>` 横向跨题跳转；
@@ -120,10 +122,14 @@ expnote [-g slug] route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--nov
 expnote [-g slug] mode [normal|wild]
 expnote [-g slug] audit --invariants "..." --bottleneck "..." [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--by 名称] [--no-focus]
-expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--by 名称] [--scenes S1] [--emerges S1] [--sparks R#] [--resolve] [--quiet]
+expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--by 名称] [--scenes S1] [--emerges S1] [--fails S6] [--pos "..."] [--neg "..."] [--sparks R#] [--resolve] [--quiet]
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]
-expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--lesson "..."] [--reason "..."] [--by 名称]
+expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--pos "..."] [--neg "..."] [--lesson "..."] [--reason "..."] [--by 名称]
+
+# 全局可视化闭环观测台（零外部依赖，实时读取 ~/.expnote/store.json）
+expnote serve [--addr 127.0.0.1:8787] [-g slug]   # 本地只读驾驶舱（三栏闭环，每 3s 自动同步）
+expnote export --html [output.html] [-g slug]     # 导出自包含单文件 HTML 快照
 
 # 跨目标详情、搜索与旧数据迁移
 expnote show <G#|slug|R#|F#|S#|D#|C#|KEY>

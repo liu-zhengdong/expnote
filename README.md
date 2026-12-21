@@ -28,11 +28,15 @@
    - `log` 支持 `--cost S|M|L`（默认 `S`），自动推断所处阶段（`0->1 找范式期` / `1->10 突破放大期` / `撞墙复审期` / `WILD`）并输出 `[BUDGET HINT]`。
 7. **跨路线 / 跨目标火花与防假火花复活（`spark` + `revive`）**：
    - `expnote spark R3 --from F15 "..."` 支持同一目标内或**跨目标**挂灵感火花；`decide R3 revive --from F15` 进入 `1` 轮 `S` 档试用期（禁止向下派生 `flaw`），失败则熄灯标 `disproved` 并永久拦截同来源二次复活。
-8. **癫狂跨学科探索模式（`expnote mode wild`）与外部论文线索（`scout` + `clue`）**：
+8. **癫狂跨学科探索模式（`expnote mode wild`）、统一原料池与正/反双向证据**：
    - 按目标独立切换 `normal` / `wild`：`wild` 对活跃路线与 `[IDEA POOL]` 点子池均强制 `--novelty` + `--taboo`（可选 `--hybrid`）防乐高水货，单物种压至 `2` 轮 S 档闪电验活，活且怪则 `freeze` 收进 `🧬` 奇异标本库。
-   - **纯 Go 外部论文寻迹（`expnote scout`）**：零第三方依赖直连 arXiv Atom API 与 OpenAlex 引文图（支持可选环境变量 `OPENALEX_API_KEY`），一键扫跨学科最新前沿（如 `--cat q-bio.NC,cond-mat.dis-nn,nlin.AO`），并沿 `--refs`（往回挖参考文献/原始机理，支持 `--sort oldest|cited|recent`）、`--cited`（往前追施引魔改与反驳）与 `--related`（横向跨题跳转）顺藤摸瓜挖「论文的论文」；检索结果自动标注本地已有 `C#` 状态（`--hide-seen` 过滤已读）。
-   - **外部线索池（`Clue C1, C2...`）与空想防呆**：用 `expnote clue` 将剥掉包装后的核心机制沉淀进轻量线索池（自动按标准化的 arXiv/DOI/OpenAlex ID 去重，记录 `--from C# --rel ref|cited_by|related` 引文血缘，支持 `--dead --reason "..."` 防重）；`wild` 模式总览的 `[WILD PROVOCATION]` 双轨随机推送「12 门跨学科挑衅 × 待消化外部论文火种 `C#`」，连续 3 个新物种未挂外部线索时在 `[WILD MODE]` 温和提示防近亲繁殖，立点子/路线可用 `--clues C#` 溯源挂钩。
-9. **跨目标检索与旧笔记本无损迁移**：
+   - **统一原料池心智**：外部论文线索 `C#` 与自研拆出武器 `D#` 属于同一套可自由混搭的原料池，不再割裂为“纯自研”与“外源论文”两座孤岛；`freeze` 奇异标本时若未拆出 `D#` 会温和提醒沉淀回流，总览并在出现零跨界融合或未拆标本堆积时亮灯提醒。
+   - **正向 / 反向结构化证据**：`log` 与 `decide freeze|abandon` 在兼容 `--lesson` 的基础上支持 `--pos`（正向实证收获）、`--neg`（反向短板/失效边界/死因）以及对称的场景翻车标记 `--fails S#`（与 `--emerges S#` 对应）。
+   - **纯 Go 外部论文寻迹（`expnote scout`）与线索池（`C#`）**：零第三方依赖直连 arXiv Atom API 与 OpenAlex 引文图（支持可选 `OPENALEX_API_KEY`），一键扫跨学科前沿并沿 `--refs` / `--cited` / `--related` 顺藤摸瓜挖「论文的论文」；`expnote clue` 沉淀核心机制并自动去重防重。
+9. **内嵌零依赖科研闭环全局观测台（`expnote serve` / `expnote export --html`）**：
+   - 纯 Go `//go:embed` 内嵌单文件三栏闭环全局台（左：论文 `C#` × 自研武器 `D#` 统一原料池 ｜ 中：统一方案流 `R#` + 行内四态考场微阵 + 1-hop 清晰流向 ｜ 右：现实考场反筛 + 正向/反向证据双面镜与双方案杂交对照）。
+   - `expnote serve [--addr 127.0.0.1:8787]` 启动本地只读驾驶舱（每 3 秒静默轮询 `~/.expnote/store.json` 自动刷新）；`expnote export --html [path]` 导出自包含单文件 HTML 快照（离线可用或直接发布分享）。
+10. **跨目标检索与旧笔记本无损迁移**：
    - `expnote search <关键词>` 一键跨全部目标搜索路线、死因教训、场景、武器和外部论文线索。
    - `expnote import <old/.expnote.json>` 无损导入旧版单项目笔记本（自动重映射全套 ID 并绑定目录）；`expnote import --deltas-json <file.json>` 幂等导入外部 JSON 实证武器列表。
 
@@ -83,8 +87,10 @@ expnote spark R3 --from F1 "该正交保护可能解开 R3 的长流漂移死因
 expnote delta "时间熵不确定性衰减门" --from R1 --gain "漂移重查召回 +34%" --scope "单流已测" --code "src/mem/decay.py:18"
 expnote delta D4 --prove --key ALPHA-DECAY --domain streaming-memory --beats "Transformer+EMA"
 
-# 9. 全局检索、查看实证武器与详情
+# 9. 全局检索、可视化观测台与详情
 expnote search "正交"
+expnote serve --addr 127.0.0.1:8787       # 本地只读实时驾驶舱（每 3s 自动刷新）
+expnote export --html dashboard.html      # 导出自包含单文件 HTML 快照
 expnote alpha
 expnote show R1
 expnote show C1

@@ -330,14 +330,18 @@ func TestWildModeGatesAndTwoRunLightningCap(t *testing.T) {
 	}
 	_, err := v.AddRoute(AddRouteOptions{Title: "乐高拼接"})
 	var gateErr *GateError
+	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_FAMILY_REQUIRED" {
+		t.Fatalf("expected WILD_FAMILY_REQUIRED, got: %v", err)
+	}
+	_, err = v.AddRoute(AddRouteOptions{Title: "无新机制", Family: "oscillator-field"})
 	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_NOVELTY_REQUIRED" {
 		t.Fatalf("expected WILD_NOVELTY_REQUIRED, got: %v", err)
 	}
-	_, err = v.AddRoute(AddRouteOptions{Title: "半套", Novelty: "相位耦合"})
+	_, err = v.AddRoute(AddRouteOptions{Title: "半套", Family: "oscillator-field", Novelty: "相位耦合"})
 	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_TABOO_REQUIRED" {
 		t.Fatalf("expected WILD_TABOO_REQUIRED, got: %v", err)
 	}
-	r1, err := v.AddRoute(AddRouteOptions{Title: "复数振子", Novelty: "相位共振记忆", Taboo: "禁用外层AdamW"})
+	r1, err := v.AddRoute(AddRouteOptions{Title: "复数振子", Family: "oscillator-field", Novelty: "相位共振记忆", Taboo: "禁用外层AdamW"})
 	if err != nil {
 		t.Fatalf("wild AddRoute failed: %v", err)
 	}
@@ -351,16 +355,20 @@ func TestWildModeGatesAndTwoRunLightningCap(t *testing.T) {
 		t.Fatalf("expected PhaseWild to remain active during concurrent wild exploration, got %s", v.ResearchPhase())
 	}
 
-	// WILD idea pool candidates must also pass novelty + taboo gates (no Lego spam in idea pool).
+	// WILD idea pool candidates must also pass family + novelty + taboo gates (no Lego spam in idea pool).
 	_, err = v.AddRoute(AddRouteOptions{Title: "水货点子", Candidate: true})
+	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_FAMILY_REQUIRED" {
+		t.Fatalf("expected WILD_FAMILY_REQUIRED on wild candidate idea, got: %v", err)
+	}
+	_, err = v.AddRoute(AddRouteOptions{Title: "无新机制点子", Family: "turing-pattern", Candidate: true})
 	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_NOVELTY_REQUIRED" {
 		t.Fatalf("expected WILD_NOVELTY_REQUIRED on wild candidate idea, got: %v", err)
 	}
-	_, err = v.AddRoute(AddRouteOptions{Title: "半套点子", Novelty: "局域自催化", Candidate: true})
+	_, err = v.AddRoute(AddRouteOptions{Title: "半套点子", Family: "turing-pattern", Novelty: "局域自催化", Candidate: true})
 	if !errors.As(err, &gateErr) || gateErr.Code != "WILD_TABOO_REQUIRED" {
 		t.Fatalf("expected WILD_TABOO_REQUIRED on wild candidate idea, got: %v", err)
 	}
-	idea, err := v.AddRoute(AddRouteOptions{Title: "图灵斑图记忆", Novelty: "反应扩散局部竞争记忆", Taboo: "禁用全局路由器", Candidate: true, By: "xianxian"})
+	idea, err := v.AddRoute(AddRouteOptions{Title: "图灵斑图记忆", Family: "turing-pattern", Novelty: "反应扩散局部竞争记忆", Taboo: "禁用全局路由器", Candidate: true, By: "xianxian"})
 	if err != nil {
 		t.Fatalf("valid wild idea failed: %v", err)
 	}
@@ -372,7 +380,7 @@ func TestWildModeGatesAndTwoRunLightningCap(t *testing.T) {
 func TestClaimUnclaimForceTakeoverAndFreezeCleanup(t *testing.T) {
 	_, v := mustNewGoalView(t, AddGoalOptions{Mode: ModeWild})
 	r1, err := v.AddRoute(AddRouteOptions{
-		Title: "耗散吸引子场", Novelty: "热耗散低熵吸引子", Taboo: "禁用静态实数权重",
+		Title: "耗散吸引子场", Family: "dissipative-attractor", Novelty: "热耗散低熵吸引子", Taboo: "禁用静态实数权重",
 		Candidate: true, By: "xianxian",
 	})
 	if err != nil {
@@ -456,7 +464,7 @@ func TestConcurrentFlockClaimRaceOnlyOneWins(t *testing.T) {
 			return false, err
 		}
 		_, err = st.ViewForGoal(g).AddRoute(AddRouteOptions{
-			Title: "抢领目标", Novelty: "新动力学", Taboo: "碎教条", Candidate: true,
+			Title: "抢领目标", Family: "race-basin", Novelty: "新动力学", Taboo: "碎教条", Candidate: true,
 		})
 		return err == nil, err
 	}); err != nil {

@@ -163,7 +163,7 @@ func TestCLIScoutClueAndWildExternalEntropyWorkflow(t *testing.T) {
 
 	// 10. Link C3 to a new wild idea -> renders `↳ 外部线索: C3`, flips C3 to used.
 	code, out, errOut = runCLI(t, storePath, "-g", "live-mind", "idea", "级联机械忆阻突触",
-		"--novelty", "双稳态力学势能耦合多级隐态级联衰减", "--taboo", "禁用外层AdamW", "--clues", "C3")
+		"--family", "mech-cascade", "--novelty", "双稳态力学势能耦合多级隐态级联衰减", "--taboo", "禁用外层AdamW", "--clues", "C3")
 	if code != ExitOK || !strings.Contains(out, "↳ 外部线索: C3") {
 		t.Fatalf("idea --clues C3 failed (%d): out=%s err=%s", code, out, errOut)
 	}

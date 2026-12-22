@@ -43,6 +43,7 @@ func (v *GoalView) EffectiveMaxRouteRuns() int {
 }
 
 // SetMode switches the goal between "normal" and "wild" exploration modes.
+// Switching modes is a sanctioned phase transition that resets the stall clock.
 func (v *GoalView) SetMode(raw string) (string, error) {
 	mode, err := NormalizeMode(raw)
 	if err != nil {
@@ -52,6 +53,7 @@ func (v *GoalView) SetMode(raw string) (string, error) {
 	if mode == ModeWild && v.Goal.Config.WildRouteRuns <= 0 {
 		v.Goal.Config.WildRouteRuns = DefaultWildRouteRuns
 	}
+	v.ResetStallClock()
 	now := time.Now().UTC()
 	v.Goal.UpdatedAt = now
 	v.Store.UpdatedAt = now
@@ -282,13 +284,16 @@ func (v *GoalView) RouteCapExceeded(itemID string) (*Item, int, int, bool) {
 }
 
 // ClosedRoutesSinceLastBreak returns routes that ended as baseline/abandoned
-// starting from the most recent paradigm-shift route (one carrying Breaks != "").
+// starting from the most recent paradigm-shift route (one carrying Breaks != "")
+// or milestone champion breakthrough.
 func (v *GoalView) ClosedRoutesSinceLastBreak() []*Item {
 	routes := v.Routes()
 	startIdx := 0
 	for i, r := range routes {
 		if strings.TrimSpace(r.Breaks) != "" {
 			startIdx = i
+		} else if r.Status == StatusResolved || v.isMilestoneChampion(r.ID) {
+			startIdx = i + 1
 		}
 	}
 	var closed []*Item
@@ -302,9 +307,10 @@ func (v *GoalView) ClosedRoutesSinceLastBreak() []*Item {
 }
 
 // ParadigmShiftNeeded reports whether this goal has accumulated >= MaxParadigmRoutes
-// consecutive closed (baseline/abandoned) routes without a genuine 1->10 breakthrough.
+// consecutive closed (baseline/abandoned) routes without a genuine breakthrough.
+// Applies uniformly to both NORMAL and WILD modes so WILD cannot bypass premise audits.
 func (v *GoalView) ParadigmShiftNeeded() ([]*Item, bool) {
-	if v.IsWild() || v.Goal.Config.MaxParadigmRoutes <= 0 || len(v.BreakthroughRoutes()) > 0 {
+	if v.Goal.Config.MaxParadigmRoutes <= 0 || len(v.BreakthroughRoutes()) > 0 {
 		return nil, false
 	}
 	closed := v.ClosedRoutesSinceLastBreak()
@@ -366,6 +372,7 @@ func (v *GoalView) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, err
 		CreatedAt:        now,
 	}
 	v.Goal.PremiseAudits = append(v.Goal.PremiseAudits, audit)
+	v.ResetStallClock()
 	v.Goal.UpdatedAt = now
 	v.Store.UpdatedAt = now
 	return audit, nil
@@ -412,6 +419,7 @@ func NormalizeEffect(raw string) (string, error) {
 
 type AddRouteOptions struct {
 	Title     string
+	Family    string
 	Solves    string
 	EndToEnd  string
 	Ceiling   string
@@ -427,8 +435,6 @@ type AddRouteOptions struct {
 	TagWhy    string
 	By        string
 	ClaimNote string
-	Expect    string
-	Worktree  string
 	Candidate bool
 }
 
@@ -445,6 +451,7 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		return nil, fmt.Errorf("标注 %s 时请通过 --why 说明一句理由，避免后期变成过时标签", tag)
 	}
 
+	family := NormalizeFamily(opts.Family)
 	solves := strings.TrimSpace(opts.Solves)
 	e2e := strings.TrimSpace(opts.EndToEnd)
 	ceiling := strings.TrimSpace(opts.Ceiling)
@@ -454,8 +461,6 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 	hybrid := strings.TrimSpace(opts.Hybrid)
 	by := strings.TrimSpace(opts.By)
 	claimNote := strings.TrimSpace(opts.ClaimNote)
-	claimExpect := strings.TrimSpace(opts.Expect)
-	claimWorktree := strings.TrimSpace(opts.Worktree)
 
 	scenes, err := v.Store.ParseSceneIDs(opts.Scenes)
 	if err != nil {
@@ -474,15 +479,29 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		return nil, err
 	}
 
-	// In WILD mode, enforce novelty + taboo gates for both active routes and idea-pool candidates
-	// so concurrent ideation sessions stay high-signal and never flood the pool with Lego tweaks.
+	if !opts.Candidate {
+		if err := v.checkPhaseLockGate(); err != nil {
+			return nil, err
+		}
+	}
+
+	// In WILD mode, enforce family coordinate + novelty + taboo gates for both active routes
+	// and idea-pool candidates so concurrent ideation cannot rebrand the same dead skeleton.
 	if v.IsWild() {
+		if family == "" {
+			return nil, &GateError{
+				Code:    "WILD_FAMILY_REQUIRED",
+				ItemID:  v.Goal.FocusID,
+				Message: "癫狂探索门禁拦截（WILD）：立新物种/提点子必须通过 --family <机制盆地> 声明底层架构族坐标（如 oscillator-field / local-eqprop / dynamic-growth）",
+				Hint:    "示例：expnote route \"复数相位共振记忆场\" --family oscillator-field --novelty \"...\" --taboo \"...\"",
+			}
+		}
 		if novelty == "" {
 			return nil, &GateError{
 				Code:    "WILD_NOVELTY_REQUIRED",
 				ItemID:  v.Goal.FocusID,
 				Message: "癫狂探索门禁拦截（WILD）：禁止安全乐高拼装，立新物种/提点子必须通过 --novelty 写明剥掉 Attention/DeltaNet/AdamW 老名词后真正新造了什么动力学/计算机制",
-				Hint:    "示例：expnote idea \"复数相位共振记忆场\" --novelty \"以阻尼耦合复数振子的相位差编码长期记忆，跨领域自然落入不同频段\" --taboo \"禁用静态实数权重与外层AdamW\" [--hybrid \"R1+R3\"]",
+				Hint:    "示例：expnote idea \"复数相位共振记忆场\" --family oscillator-field --novelty \"以阻尼耦合复数振子的相位差编码长期记忆\" --taboo \"禁用静态实数权重与外层AdamW\"",
 			}
 		}
 		if taboo == "" {
@@ -490,9 +509,13 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 				Code:    "WILD_TABOO_REQUIRED",
 				ItemID:  v.Goal.FocusID,
 				Message: "癫狂探索门禁拦截（WILD）：立新物种/提点子必须通过 --taboo 明确声明本次故意踩碎了哪条主流教条（如禁全局反传、禁外层优化器、禁softmax、禁固定宽度张量等）",
-				Hint:    "示例：expnote idea \"...\" --novelty \"...\" --taboo \"彻底禁用外层AdamW优化器，由网络自指动力学直接改写权重\"",
+				Hint:    "示例：expnote idea \"...\" --family local-eqprop --novelty \"...\" --taboo \"彻底禁用外层AdamW优化器，由网络自指动力学直接改写权重\"",
 			}
 		}
+	}
+
+	if err := v.checkFamilyRepulsionGate(family, breaks); err != nil {
+		return nil, err
 	}
 
 	if !opts.Candidate {
@@ -512,6 +535,7 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		GoalID:         v.Goal.ID,
 		Kind:           KindRoute,
 		Title:          title,
+		Family:         family,
 		OriginID:       v.Goal.FocusID,
 		Solves:         solves,
 		EndToEnd:       e2e,
@@ -537,11 +561,6 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		it.Owner = by
 		it.ClaimedAt = &claimedAt
 		it.ClaimNote = claimNote
-		it.ClaimExpect = claimExpect
-		it.ClaimWorktree = claimWorktree
-	} else if !opts.Candidate {
-		it.ClaimExpect = claimExpect
-		it.ClaimWorktree = claimWorktree
 	}
 	v.Store.Items = append(v.Store.Items, it)
 
@@ -611,13 +630,11 @@ func (v *GoalView) checkParadigmShiftGate(breaks string) error {
 }
 
 type ClaimOptions struct {
-	ItemID   string
-	By       string
-	Note     string
-	Expect   string
-	Worktree string
-	Breaks   string
-	Force    bool
+	ItemID string
+	By     string
+	Note   string
+	Breaks string
+	Force  bool
 }
 
 // ClaimItem atomically claims a candidate or active item for an experiment worker.
@@ -655,9 +672,15 @@ func (v *GoalView) ClaimItem(opts ClaimOptions) (*Item, error) {
 	}
 
 	if it.Kind == KindRoute && it.Status == StatusCandidate {
+		if err := v.checkPhaseLockGate(); err != nil {
+			return nil, err
+		}
 		effectiveBreaks := strings.TrimSpace(opts.Breaks)
 		if effectiveBreaks == "" {
 			effectiveBreaks = strings.TrimSpace(it.Breaks)
+		}
+		if err := v.checkFamilyRepulsionGate(it.Family, effectiveBreaks); err != nil {
+			return nil, err
 		}
 		if err := v.checkParadigmShiftGate(effectiveBreaks); err != nil {
 			return nil, err
@@ -674,12 +697,6 @@ func (v *GoalView) ClaimItem(opts ClaimOptions) (*Item, error) {
 	it.ClaimedAt = &claimedAt
 	if note := strings.TrimSpace(opts.Note); note != "" || !sameOwner {
 		it.ClaimNote = note
-	}
-	if expect := strings.TrimSpace(opts.Expect); expect != "" || !sameOwner {
-		it.ClaimExpect = expect
-	}
-	if wt := strings.TrimSpace(opts.Worktree); wt != "" || !sameOwner {
-		it.ClaimWorktree = wt
 	}
 	if it.Status == StatusCandidate || it.Status == StatusPaused {
 		it.Status = StatusActive
@@ -715,8 +732,6 @@ func (v *GoalView) UnclaimItem(itemID, by string, force bool) (*Item, bool, erro
 	it.Owner = ""
 	it.ClaimedAt = nil
 	it.ClaimNote = ""
-	it.ClaimExpect = ""
-	it.ClaimWorktree = ""
 	returnedToPool := false
 	if it.Kind == KindRoute && it.Status == StatusActive && v.SubtreeRunCount(it.ID) == 0 && len(v.ChildrenOf(it.ID)) == 0 {
 		it.Status = StatusCandidate
@@ -739,8 +754,6 @@ func (v *GoalView) clearSubtreeOwnership(itemID string) {
 	it.Owner = ""
 	it.ClaimedAt = nil
 	it.ClaimNote = ""
-	it.ClaimExpect = ""
-	it.ClaimWorktree = ""
 	for _, ch := range v.ChildrenOf(it.ID) {
 		v.clearSubtreeOwnership(ch.ID)
 	}
@@ -1236,7 +1249,8 @@ func (v *GoalView) BudgetHints() []string {
 
 	switch phase {
 	case PhaseWild:
-		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档闪电验活！外部论文 C# 与自研武器 D# 属于同一个统一原料池，鼓励自由混搭或 --hybrid 跨界杂交；只验三条生命体征：①真活了 ②有反常识奇异信号 ③非换皮乐高，活且怪则 freeze（可拆 --pos/--neg），没活速杀！", v.EffectiveMaxRouteRuns()))
+		hints = append(hints, fmt.Sprintf("癫狂求新期 (WILD)：单物种 %d 轮 S 档验活，生态位限额 %d/%d（满额须 --evict 换代），同机制盆地连败 %d 条自动排斥锁定；停滞熵时钟 %d/%d（满额强制相变停车）。",
+			v.EffectiveMaxRouteRuns(), len(v.ActiveBaselines()), v.EffectiveMaxBaselines(), v.EffectiveMaxFamilyRoutes(), v.Goal.StallClock, v.EffectiveMaxStallClock()))
 		if ideaCount > 0 {
 			hints = append(hints, fmt.Sprintf("多话题并发协作：当前点子池有 %d 个待验新物种——发散会话用 expnote idea 持续投喂，实验会话先 expnote claim <R#> --by <名> 认领再开跑，避免撞车。", ideaCount))
 		}
@@ -1249,17 +1263,9 @@ func (v *GoalView) BudgetHints() []string {
 			}
 		}
 		if specimensSince, convCap, convTriggered := v.WildConvergenceStatus(); convTriggered {
-			hints = append(hints, fmt.Sprintf("⚠ 收敛熔断触发（已连续积累 %d/%d 个奇异标本未推进北极星支柱）：请立即停止横向发散组合新物种，将现有 Top 3 标本拉上同一真实考场淘汰赛，用 expnote milestone M# --stage ... --champion R# 记录真实进度，或 expnote mode normal 切回严审打榜！", specimensSince, convCap))
+			hints = append(hints, fmt.Sprintf("⚠ 收敛熔断触发（已连续积累 %d/%d 个奇异标本未推进北极星支柱）：请停止横向发散，将现有 Top %d 标本拉上真考场对决并用 expnote milestone M# 更新支柱进度，或 expnote mode normal 切回严审打榜！", specimensSince, convCap, v.EffectiveMaxBaselines()))
 		}
-		if unextracted, blended, hasBoth := v.WildIngredientGaps(); hasBoth {
-			if unextracted >= 3 {
-				hints = append(hints, fmt.Sprintf("武器回流提醒：已有 %d 个纯自研奇异标本尚未拆出可复用武器 D# 回流原料池，建议将独立有效的自研原语用 expnote delta \"...\" --from R# 沉淀，供所有后续方案直接混搭。", unextracted))
-			}
-			if blended == 0 {
-				hints = append(hints, "跨界融合提醒：当前外部论文方案与纯自研方案尚无 1 例跨界融合（两头各自演化）；论文 C# 与自研原语/武器 D# 属于同一原料池，建议尝试将强自研标本与外部论文/武器跨界杂交（route --clues C# --deltas D# --hybrid \"R?+R?\"）。")
-			}
-		}
-		hints = append(hints, "冷面证伪官(codex)在 WILD 模式下禁止因“总分暂输 SOTA”枪毙新物种，专门负责扒皮假创新/换皮乐高与查泄漏/NaN；孵出真异端标本后用 expnote mode normal 切回严审打榜。")
+		hints = append(hints, "冷面证伪官(codex)职责：用 verify --challenge --kill 一刀判死同骨架换皮并锁定盆地（可附 --same-family R# 纠偏归族）；对已封存标本离线尸检限 1 轮，禁止多轮离线拉锯。")
 	case PhaseExplore:
 		hints = append(hints, fmt.Sprintf("0->1 找范式期（尚无路线通过无卡顿 M/L 端到端验证）：单路线封顶 %d 轮，优先同台赛马比较结构本质不同的路线，到期 freeze 成基线换范式，禁止局部抠小数点雕花。", v.Goal.Config.MaxRouteRuns))
 	case PhaseExploit:
@@ -1367,7 +1373,6 @@ afterSparkHint:
 type LogOptions struct {
 	ItemID   string
 	Summary  string
-	Expected string
 	Effect   string
 	Cost     string
 	Scenes   string
@@ -1381,79 +1386,14 @@ type LogOptions struct {
 }
 
 type LogResult struct {
-	Item            *Item
-	Run             Run
-	TriggeredReview bool
-	BudgetWarning   string
-	ClaimNotice     string
+	Item               *Item
+	Run                Run
+	TriggeredReview    bool
+	BudgetWarning      string
+	ClaimNotice        string
 	EmergedScenes      []string
 	FailedScenes       []string
 	AdvancedMilestones []string
-}
-
-// HasExtractedDelta reports whether at least one global Delta was extracted from itemID.
-func (v *GoalView) HasExtractedDelta(itemID string) bool {
-	target := strings.ToUpper(strings.TrimSpace(itemID))
-	if target == "" {
-		return false
-	}
-	for _, d := range v.Store.Deltas {
-		if strings.EqualFold(strings.TrimSpace(d.FromID), target) && d.Status != DeltaRetired {
-			return true
-		}
-	}
-	return false
-}
-
-// WildIngredientGaps inspects wild routes to detect unextracted self-evolved specimens
-// and zero cross-blending between external paper clues and self-evolved primitives.
-func (v *GoalView) WildIngredientGaps() (unextractedSelfSpecimens int, blendedCount int, hasBothSides bool) {
-	extRoutes := make(map[string]bool)
-	selfRoutes := make(map[string]bool)
-	for _, r := range v.Routes() {
-		if r.Novelty == "" && r.Taboo == "" && r.Hybrid == "" {
-			continue
-		}
-		if len(r.Clues) > 0 || len(r.UsesDeltas) > 0 {
-			extRoutes[strings.ToUpper(r.ID)] = true
-		} else {
-			selfRoutes[strings.ToUpper(r.ID)] = true
-			if r.Status == StatusBaseline && !v.HasExtractedDelta(r.ID) {
-				unextractedSelfSpecimens++
-			}
-		}
-	}
-	if len(extRoutes) == 0 || len(selfRoutes) == 0 {
-		return unextractedSelfSpecimens, 0, false
-	}
-	hasBothSides = true
-	for _, r := range v.Routes() {
-		if len(r.Clues) == 0 {
-			continue
-		}
-		// Check if this clue-using route also blends a self-evolved parent or self-extracted delta.
-		usesSelf := false
-		for _, tok := range strings.FieldsFunc(strings.ToUpper(r.Hybrid), func(ch rune) bool {
-			return !((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
-		}) {
-			if selfRoutes[tok] {
-				usesSelf = true
-				break
-			}
-		}
-		if !usesSelf {
-			for _, did := range r.UsesDeltas {
-				if d := v.Store.FindDelta(did); d != nil && selfRoutes[strings.ToUpper(strings.TrimSpace(d.FromID))] {
-					usesSelf = true
-					break
-				}
-			}
-		}
-		if usesSelf {
-			blendedCount++
-		}
-	}
-	return unextractedSelfSpecimens, blendedCount, hasBothSides
 }
 
 func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
@@ -1546,15 +1486,10 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 
 	now := time.Now().UTC()
 	by := strings.TrimSpace(opts.By)
-	expected := strings.TrimSpace(opts.Expected)
-	if expected == "" {
-		expected = strings.TrimSpace(it.ClaimExpect)
-	}
 	v.Goal.TotalRuns++
 	run := Run{
 		Seq:       v.Goal.TotalRuns,
 		By:        by,
-		Expected:  expected,
 		Summary:   summary,
 		Effect:    effect,
 		Cost:      cost,
@@ -1566,7 +1501,6 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
-	it.ClaimExpect = ""
 	for _, mid := range advancedMilestones {
 		if m := v.Store.FindMilestone(mid); m != nil {
 			m.UpdatedRun = v.Goal.TotalRuns
@@ -1578,6 +1512,9 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 			}
 			m.UpdatedAt = now
 		}
+	}
+	if len(advancedMilestones) > 0 || (it.Kind == KindRoute && opts.Resolve) {
+		v.ResetStallClock()
 	}
 	if posText := strings.TrimSpace(opts.Positive); posText != "" {
 		it.Positive = posText
@@ -1733,6 +1670,7 @@ type DecideOptions struct {
 	Action   string
 	TargetID string
 	FromID   string
+	EvictID  string
 	Budget   int
 	StopIf   string
 	Reason   string
@@ -1836,8 +1774,6 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 			it.Owner = ""
 			it.ClaimedAt = nil
 			it.ClaimNote = ""
-			it.ClaimExpect = ""
-			it.ClaimWorktree = ""
 		}
 		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive
@@ -1879,6 +1815,65 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 		if it.Status == StatusAbandoned || it.Status == StatusBaseline {
 			return nil, fmt.Errorf("%s 当前状态为 %s，无需再次 freeze", it.ID, it.Status)
 		}
+		// Enforce finite ecological niche (carrying capacity) on baseline specimens.
+		baselines := v.ActiveBaselines()
+		capVal := v.EffectiveMaxBaselines()
+		evictedChampion := false
+		if capVal > 0 && len(baselines) >= capVal {
+			evictRef := strings.TrimSpace(opts.EvictID)
+			if evictRef == "" {
+				ids := make([]string, 0, len(baselines))
+				for _, b := range baselines {
+					ids = append(ids, b.ID)
+				}
+				if len(ids) > 6 {
+					ids = append(ids[:6], fmt.Sprintf("...共%d个", len(baselines)))
+				}
+				return nil, &GateError{
+					Code:    "BASELINE_CAP_REACHED",
+					ItemID:  it.ID,
+					Message: fmt.Sprintf("生态位守恒拦截：当前活标本/基线已达上限 %d/%d（%s），禁止无代价无限冻存", len(baselines), capVal, strings.Join(ids, ", ")),
+					Hint:    fmt.Sprintf("请横向对比后指定被淘汰旧标本：expnote decide %s freeze --evict <旧R#> --lesson \"胜过旧标本的依据\"；若打不赢现有标本请直接 abandon", it.ID),
+				}
+			}
+			victim := v.FindItem(evictRef)
+			if victim == nil || victim.Kind != KindRoute || victim.Status != StatusBaseline {
+				return nil, fmt.Errorf("--evict 必须指定本目标下处于 baseline 状态的旧标本路线 ID（收到 %q）", evictRef)
+			}
+			if victim.ID == it.ID {
+				return nil, fmt.Errorf("--evict 不能指向正在封存的路线自身 %s", it.ID)
+			}
+			evictedChampion = v.isMilestoneChampion(victim.ID)
+			victim.Status = StatusAbandoned
+			victim.EvictedBy = it.ID
+			evictNote := fmt.Sprintf("[被 %s 生态位淘汰换代] %s", it.ID, lesson)
+			if strings.TrimSpace(victim.Lesson) != "" {
+				victim.Lesson = victim.Lesson + " | " + evictNote
+			} else {
+				victim.Lesson = evictNote
+			}
+			victim.UpdatedAt = time.Now().UTC()
+			targetID = victim.ID
+		} else if evictRef := strings.TrimSpace(opts.EvictID); evictRef != "" {
+			victim := v.FindItem(evictRef)
+			if victim == nil || victim.Kind != KindRoute || victim.Status != StatusBaseline {
+				return nil, fmt.Errorf("--evict 必须指定本目标下处于 baseline 状态的旧标本路线 ID（收到 %q）", evictRef)
+			}
+			if victim.ID == it.ID {
+				return nil, fmt.Errorf("--evict 不能指向正在封存的路线自身 %s", it.ID)
+			}
+			evictedChampion = v.isMilestoneChampion(victim.ID)
+			victim.Status = StatusAbandoned
+			victim.EvictedBy = it.ID
+			evictNote := fmt.Sprintf("[被 %s 生态位淘汰换代] %s", it.ID, lesson)
+			if strings.TrimSpace(victim.Lesson) != "" {
+				victim.Lesson = victim.Lesson + " | " + evictNote
+			} else {
+				victim.Lesson = evictNote
+			}
+			victim.UpdatedAt = time.Now().UTC()
+			targetID = victim.ID
+		}
 		it.Status = StatusBaseline
 		it.Lesson = lesson
 		if posText != "" {
@@ -1896,11 +1891,17 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 		if v.Goal.FocusID == it.ID || v.IsAncestor(it.ID, v.Goal.FocusID) {
 			v.Goal.FocusID = ""
 		}
+		if evictedChampion {
+			v.ResetStallClock()
+		} else {
+			v.BumpStallClock(fmt.Sprintf("封存 %s（未替换支柱 Champion）", it.ID))
+		}
 
 	case DecisionAbandon:
 		if it.RevivedFrom != "" {
 			v.markSparkStatus(it, it.RevivedFrom, SparkDisproved, lesson)
 		}
+		wasRoute := it.Kind == KindRoute && it.Status != StatusAbandoned
 		it.Status = StatusAbandoned
 		it.Lesson = lesson
 		if posText != "" {
@@ -1927,6 +1928,9 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 				}
 				parent = v.FindItem(parent.ParentID)
 			}
+		}
+		if wasRoute {
+			v.BumpStallClock(fmt.Sprintf("淘汰路线 %s", it.ID))
 		}
 
 	case DecisionRevive:
@@ -2034,6 +2038,8 @@ func normalizeDecisionAction(raw string) string {
 		return DecisionAbandon
 	case "revive", "reopen":
 		return DecisionRevive
+	case "resume", "unlock":
+		return DecisionResume
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}
@@ -2043,6 +2049,39 @@ func normalizeDecisionAction(raw string) string {
 func (v *GoalView) Alerts() []Alert {
 	var alerts []Alert
 	hasSevere := false
+
+	if v.Goal.PhaseLocked {
+		hasSevere = true
+		reason := strings.TrimSpace(v.Goal.PhaseLockReason)
+		if reason == "" {
+			reason = fmt.Sprintf("停滞熵时钟 %d/%d", v.Goal.StallClock, v.EffectiveMaxStallClock())
+		}
+		alerts = append(alerts, Alert{
+			Code:    "PHASE_LOCKED",
+			ItemID:  v.Goal.ID,
+			Message: fmt.Sprintf("强制相变锁死（%s）：禁止继续原地试错或离线拆因；请 ① expnote audit 破除物理大前提、② expnote mode normal 切档收敛，或 ③ 立即停车交人类拍板（人工改前提后 expnote decide %s resume --reason \"...\"）", reason, v.Goal.ID),
+		})
+	}
+
+	if baselines := v.ActiveBaselines(); len(baselines) > v.EffectiveMaxBaselines() {
+		alerts = append(alerts, Alert{
+			Code:    "BASELINE_OVERCAPACITY",
+			ItemID:  v.Goal.ID,
+			Message: fmt.Sprintf("生态位超载：当前保留了 %d 个封存基线/标本（上限 %d），后续 freeze 必须 --evict <旧R#> 淘汰换代（或批量 abandon 历史弱标本）", len(baselines), v.EffectiveMaxBaselines()),
+		})
+	}
+
+	if exhausted := v.ExhaustedBasins(); len(exhausted) > 0 {
+		names := make([]string, 0, len(exhausted))
+		for _, ef := range exhausted {
+			names = append(names, ef.Family)
+		}
+		alerts = append(alerts, Alert{
+			Code:    "FAMILY_EXHAUSTED",
+			ItemID:  v.Goal.ID,
+			Message: fmt.Sprintf("已枯竭排斥盆地（%d）：%s——立新路线须切换不同 --family，或先经 expnote audit 抽不变件后再 --breaks 破框", len(names), strings.Join(names, ", ")),
+		})
+	}
 
 	for _, it := range v.Items() {
 		if v.IsEffectivelyClosed(it.ID) {
@@ -2171,7 +2210,7 @@ func (v *GoalView) Alerts() []Alert {
 func (v *GoalView) HasSevereAlert() bool {
 	for _, a := range v.Alerts() {
 		switch a.Code {
-		case "REVIEW_REQUIRED", "DEPTH_LIMIT", "ROUTE_CAP_REACHED", "PREMISE_AUDIT_REQUIRED", "PARADIGM_SHIFT_REQUIRED", "CONVERGENCE_REQUIRED":
+		case "PHASE_LOCKED", "REVIEW_REQUIRED", "DEPTH_LIMIT", "ROUTE_CAP_REACHED", "PREMISE_AUDIT_REQUIRED", "PARADIGM_SHIFT_REQUIRED", "CONVERGENCE_REQUIRED":
 			return true
 		}
 	}

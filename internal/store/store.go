@@ -60,13 +60,12 @@ func NewStore() *Store {
 		Version:    CurrentVersion,
 		Goals:      []*Goal{},
 		Milestones: []*Milestone{},
-		Posts:      []*Post{},
 		Scenes:     []*Scene{},
-		Deltas:    []*Delta{},
-		Clues:     []*Clue{},
-		Items:     []*Item{},
-		CreatedAt: now,
-		UpdatedAt: now,
+		Deltas:     []*Delta{},
+		Clues:      []*Clue{},
+		Items:      []*Item{},
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 }
 
@@ -120,9 +119,6 @@ func normalizeStore(st *Store) {
 	}
 	if st.Milestones == nil {
 		st.Milestones = []*Milestone{}
-	}
-	if st.Posts == nil {
-		st.Posts = []*Post{}
 	}
 	if st.Scenes == nil {
 		st.Scenes = []*Scene{}
@@ -189,17 +185,6 @@ func normalizeStore(st *Store) {
 			st.NextMSeq = n
 		}
 	}
-	for _, p := range st.Posts {
-		if p.Kind == "" {
-			p.Kind = PostTip
-		}
-		if p.Status == "" {
-			p.Status = PostOpen
-		}
-		if n := parseIDSeq(p.ID, 'B'); n > st.NextBSeq {
-			st.NextBSeq = n
-		}
-	}
 }
 
 func normalizeConfig(cfg *Config) {
@@ -220,6 +205,21 @@ func normalizeConfig(cfg *Config) {
 	}
 	if cfg.MaxParadigmRoutes <= 0 {
 		cfg.MaxParadigmRoutes = DefaultMaxParadigmRoutes
+	}
+	if cfg.MaxBaselines <= 0 {
+		cfg.MaxBaselines = DefaultMaxBaselines
+	}
+	if cfg.WildMaxBaselines <= 0 {
+		cfg.WildMaxBaselines = DefaultWildMaxBaselines
+	}
+	if cfg.MaxFamilyRoutes <= 0 {
+		cfg.MaxFamilyRoutes = DefaultMaxFamilyRoutes
+	}
+	if cfg.WildMaxFamilyRoutes <= 0 {
+		cfg.WildMaxFamilyRoutes = DefaultWildMaxFamilyRoutes
+	}
+	if cfg.MaxStallClock <= 0 {
+		cfg.MaxStallClock = DefaultMaxStallClock
 	}
 	if cfg.StalePotential <= 0 {
 		cfg.StalePotential = DefaultStalePotential

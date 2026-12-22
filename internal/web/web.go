@@ -44,12 +44,22 @@ type GoalPayload struct {
 	TotalRuns   int            `json:"totalRuns"`
 	CostCounts  map[string]int `json:"costCounts"`
 	Convergence ConvergenceDTO `json:"convergence"`
+	Dynamics    DynamicsDTO    `json:"dynamics"`
 	Milestones  []MilestoneDTO `json:"milestones"`
-	Posts       []PostDTO      `json:"posts"`
 	Routes      []RouteDTO     `json:"routes"`
 	Clues       []ClueDTO      `json:"clues"`
 	Deltas      []DeltaDTO     `json:"deltas"`
 	Scenes      []SceneDTO     `json:"scenes"`
+}
+
+type DynamicsDTO struct {
+	Baselines         int      `json:"baselines"`
+	BaselineCap       int      `json:"baselineCap"`
+	StallClock        int      `json:"stallClock"`
+	MaxStallClock     int      `json:"maxStallClock"`
+	PhaseLocked       bool     `json:"phaseLocked"`
+	PhaseLockReason   string   `json:"phaseLockReason"`
+	ExhaustedFamilies []string `json:"exhaustedFamilies"`
 }
 
 type ConvergenceDTO struct {
@@ -70,20 +80,10 @@ type MilestoneDTO struct {
 	Verifications []VerificationDTO `json:"verifications"`
 }
 
-type PostDTO struct {
-	ID      string   `json:"id"`
-	Kind    string   `json:"kind"`
-	Message string   `json:"message"`
-	Refs    []string `json:"refs"`
-	By      string   `json:"by"`
-	Pinned  bool     `json:"pinned"`
-	Global  bool     `json:"global"`
-	Age     string   `json:"age"`
-}
-
 type VerificationDTO struct {
 	By       string `json:"by"`
 	Verdict  string `json:"verdict"`
+	Action   string `json:"action"`
 	Evidence string `json:"evidence"`
 	Note     string `json:"note"`
 	Age      string `json:"age"`
@@ -94,12 +94,11 @@ type RouteDTO struct {
 	Num            int               `json:"num"`
 	Short          string            `json:"short"`
 	Title          string            `json:"title"`
+	Family         string            `json:"family"`
 	Status         string            `json:"status"`
 	IsWild         bool              `json:"isWild"`
 	Mix            string            `json:"mix"`
 	Owner          string            `json:"owner"`
-	ClaimExpect    string            `json:"claimExpect"`
-	ClaimWorktree  string            `json:"claimWorktree"`
 	Hybrids        []string          `json:"hybrids"`
 	Clues          []string          `json:"clues"`
 	Deltas         []string          `json:"deltas"`
@@ -118,14 +117,13 @@ type RouteDTO struct {
 }
 
 type RunDTO struct {
-	Seq      int      `json:"seq"`
-	By       string   `json:"by"`
-	Expected string   `json:"expected"`
-	Effect   string   `json:"effect"`
-	Cost     string   `json:"cost"`
-	Summary  string   `json:"summary"`
-	Emerges  []string `json:"emerges"`
-	Fails    []string `json:"fails"`
+	Seq     int      `json:"seq"`
+	By      string   `json:"by"`
+	Effect  string   `json:"effect"`
+	Cost    string   `json:"cost"`
+	Summary string   `json:"summary"`
+	Emerges []string `json:"emerges"`
+	Fails   []string `json:"fails"`
 }
 
 type ClueDTO struct {
@@ -305,14 +303,13 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 				sceneStatus[sid] = "failed"
 			}
 			runs = append(runs, RunDTO{
-				Seq:      rn.Seq,
-				By:       rn.By,
-				Expected: rn.Expected,
-				Effect:   rn.Effect,
-				Cost:     c,
-				Summary:  rn.Summary,
-				Emerges:  nonNilSlice(rn.Emerges),
-				Fails:    nonNilSlice(rn.Fails),
+				Seq:     rn.Seq,
+				By:      rn.By,
+				Effect:  rn.Effect,
+				Cost:    c,
+				Summary: rn.Summary,
+				Emerges: nonNilSlice(rn.Emerges),
+				Fails:   nonNilSlice(rn.Fails),
 			})
 		}
 
@@ -332,12 +329,11 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			Num:            rnum,
 			Short:          shortRouteName(r.Title, rid),
 			Title:          cleanTitle(r.Title),
+			Family:         r.Family,
 			Status:         r.Status,
 			IsWild:         isWild,
 			Mix:            mix,
 			Owner:          r.Owner,
-			ClaimExpect:    r.ClaimExpect,
-			ClaimWorktree:  r.ClaimWorktree,
 			Hybrids:        hybrids,
 			Clues:          clues,
 			Deltas:         deltas,
@@ -477,19 +473,10 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 		})
 	}
 
-	pinnedPosts, recentPosts, _ := st.OpenBoardSummary(g.ID, 8)
-	posts := make([]PostDTO, 0, len(pinnedPosts)+len(recentPosts))
-	for _, p := range append(pinnedPosts, recentPosts...) {
-		posts = append(posts, PostDTO{
-			ID:      p.ID,
-			Kind:    p.Kind,
-			Message: p.Message,
-			Refs:    nonNilSlice(p.Refs),
-			By:      p.By,
-			Pinned:  p.Pinned,
-			Global:  p.GoalID == "",
-			Age:     store.FormatRelativeAge(p.CreatedAt),
-		})
+	exhausted := v.ExhaustedBasins()
+	exhaustedNames := make([]string, 0, len(exhausted))
+	for _, ef := range exhausted {
+		exhaustedNames = append(exhaustedNames, ef.Family)
 	}
 
 	return GoalPayload{
@@ -505,8 +492,16 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			Cap:            convCap,
 			Triggered:      convTrig,
 		},
+		Dynamics: DynamicsDTO{
+			Baselines:         len(v.ActiveBaselines()),
+			BaselineCap:       v.EffectiveMaxBaselines(),
+			StallClock:        g.StallClock,
+			MaxStallClock:     v.EffectiveMaxStallClock(),
+			PhaseLocked:       g.PhaseLocked,
+			PhaseLockReason:   g.PhaseLockReason,
+			ExhaustedFamilies: exhaustedNames,
+		},
 		Milestones: milestones,
-		Posts:      posts,
 		Routes:     routes,
 		Clues:      clues,
 		Deltas:     deltas,
@@ -520,6 +515,7 @@ func mapVerifications(list []store.Verification) []VerificationDTO {
 		out = append(out, VerificationDTO{
 			By:       v.By,
 			Verdict:  v.Verdict,
+			Action:   v.Action,
 			Evidence: v.Evidence,
 			Note:     v.Note,
 			Age:      store.FormatRelativeAge(v.CreatedAt),

@@ -44,6 +44,7 @@ func TestBuildPayloadAndRenderHTML(t *testing.T) {
 	// Self-evolved route -> extract delta -> blended route
 	r1, err := v.AddRoute(store.AddRouteOptions{
 		Title:   "SelfSpec: 纯自研原型",
+		Family:  "self-proto",
 		Novelty: "纯自研动力学",
 		Taboo:   "无外挂",
 		Scenes:  sc1.ID,
@@ -84,6 +85,7 @@ func TestBuildPayloadAndRenderHTML(t *testing.T) {
 	// Cross-blended route: uses external clue C1 + self-extracted delta D1
 	r2, err := v.AddRoute(store.AddRouteOptions{
 		Title:   "BlendedSpec: 跨界融合物种",
+		Family:  "blended-spec",
 		Novelty: "论文×自研融合",
 		Taboo:   "打破孤岛",
 		Clues:   c1.ID,

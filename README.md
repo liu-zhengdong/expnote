@@ -19,16 +19,15 @@
    - 任何目录、任何会话下，凭借全局唯一的 `R#` / `F#` 可直接执行 `claim`、`unclaim`、`flaw --under`、`log`、`tag`、`spark`、`decide`、`show`，无需先 `cd` 或指定 `-g`。
    - 总览默认将 **`[IN FLIGHT]`（并行推进中）** 与 **`[IDEA POOL]`（待验点子池）** 置顶，历史已封存基线与死因教训默认展示精简摘要（完整全文见 `--all` 或 `expnote show <R#>`）。
    - `abandon` 排除路线必填 `--lesson` 死因教训，永久留在 `[EXCLUDED ROUTES & LESSONS]`；`freeze` 封存为 `[BASELINES]` 赛马对照基线。
-5. **多话题并发协作（`idea` + `claim` / `unclaim` + 实时公告板 `B#` + 事前预期 + 背靠背复核）**：
-   - 同一研究目标支持多个独立会话并行推进：发散会话并发用 `expnote idea "..."`（等价 `route --candidate`）往 `[IDEA POOL]` 投喂新物种/备选构想；实验会话用 `expnote claim <R#> --by <名称> [--expect "跑前押注预期"] [--worktree "wt-r#"] [--note "..."]` 在 `flock` 锁内原子认领进入 `[IN FLIGHT]`（已被他人领走返回退出码 `2` 防撞车）。
-   - **事前预期对账（Pre-run Expectation）**：`claim --expect`（或 `route --expect`）写下跑前预期，下次 `expnote log` 自动将其快照进该条 `Run` 并清零待下轮重设，在 `log`/`show`/看板中把「跑前押注 vs 实测」并排显影，防事后找补并凸显反常识奇异信号。
-   - **轻量实时公告板（`expnote post` / `board` · `B#`）**：支持 `warn`（考场毒药/数值边界预警）、`tip`（临场小发现）、`directive`（异构破框约束指令，默认置顶 📌）、`sync`（进度/资源播报），总览只展示置顶 + 最近 5 条防刷屏，处理完可 `--resolve` 撤下。
-   - **背靠背独立复核（`expnote verify`）**：对 `R#` / `F#` / `D#` / `M#` 记录 `--verdict pass|challenge`（支持 `--pass` / `--challenge` 简写）与 `--evidence`，硬拦截最新产物执行者自签 `pass`（退出码 `2`），并在总览与 `alpha` 中亮出 `✓复核` / `⚡质疑` 徽章。
+5. **多话题并发协作与背靠背审校阻尼（`idea` + `claim` / `unclaim` + `verify`）**：
+   - 同一研究目标支持多个独立会话并行推进：发散会话并发用 `expnote idea "..."`（等价 `route --candidate`）往 `[IDEA POOL]` 投喂新物种/备选构想；实验会话用 `expnote claim <R#> --by <名称> [--note "..."]` 在 `flock` 锁内原子认领进入 `[IN FLIGHT]`（已被他人领走返回退出码 `2` 防撞车）。
+   - **背靠背独立复核与阻尼上限（`expnote verify`）**：对 `R#` / `F#` / `D#` / `M#` 记录 `--pass` / `--challenge` / `--kill` 与 `--evidence`，硬拦截最新产物执行者自签 `pass`（退出码 `2`）；质疑支持 `--action fix|kill` 与 `--family` / `--same-family <R#>` 强制纠偏归族并锁定盆地；已封存 `baseline` 离线尸检硬封顶 `1` 轮（`POSTMORTEM_CAP_REACHED`），切断双 Agent 原地极限环。
    - 单条路线的触顶/连败/深度红灯仅阻塞自身支线，不连坐拦截其他并发路线或新点子；所有命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR` 记录参与者。
-6. **三阶轻门禁与 Meta Method 预算引导**：
-   - 限制单条路线未解决矛盾深度（默认 `3`）、同节点连败阻尼（默认 `3`）、以及 `0->1` 期单路线探索硬上限（默认 `4` 轮，到期剥夺自批 `continue` 权，强制 `freeze` 或 `abandon`）。
-   - 连续封闭 `3` 条路线未破 `0->1` 触发三阶破框审计：`expnote audit --invariants "..." --bottleneck "..."` + `expnote route --breaks "..."`。
-   - `log` 支持 `--cost S|M|L`（默认 `S`），自动推断所处阶段（`0->1 找范式期` / `1->10 突破放大期` / `撞墙复审期` / `WILD`）并输出 `[BUDGET HINT]`。
+6. **四项动力学防死胡同硬势场与三阶破框**：
+   - **有限生态位守恒**：活标本/基线设上限（`WILD=3` / `NORMAL=5`），满额后 `decide R# freeze` 必须显式 `--evict <旧R#>` 淘汰换代，消灭无代价标本堆积。
+   - **机制盆地排斥势（`--family`）+ 全模式三阶破框**：`WILD` 立路线/点子强制填写 `--family <盆地>`，同族连续未破局（`WILD=2` / `NORMAL=3`）自动升温锁定（`FAMILY_EXHAUSTED`）；连续封闭 `3` 条路线未破局在 `NORMAL` 与 `WILD` 均触发三阶破框审计（`expnote audit` + `--breaks`）。
+   - **停滞熵时钟（`stall_clock`）与强制相变锁死（`PHASE_LOCKED`）**：只有支柱推进、`Champion` 换代或路线 `resolve` 归零时钟；目标级离线排查/预审通过 `expnote log <G#|slug> "..."` 记账防账外空转；时钟触顶 `4/4` 强制锁死，仅开放 `audit` / `mode normal` / 人类 `decide G# resume` 三条出口。
+   - 严守 CLI 参数安全：未知 `--flag` 直接报错退出码 `1`，绝不静默吞进标题。
 7. **跨路线 / 跨目标火花与防假火花复活（`spark` + `revive`）**：
    - `expnote spark R3 --from F15 "..."` 支持同一目标内或**跨目标**挂灵感火花；`decide R3 revive --from F15` 进入 `1` 轮 `S` 档试用期（禁止向下派生 `flaw`），失败则熄灯标 `disproved` 并永久拦截同来源二次复活。
 8. **癫狂跨学科探索模式（`expnote mode wild`）、北极星支柱与收敛熔断**：
@@ -74,11 +73,13 @@ expnote -g live-mind clue "Memory Formation in Adaptive Mechanical Networks" \
   --source arxiv:2612.16764 --year 2026 --field q-bio.NC \
   --mech "双稳态力学神经元经忆阻突触形成多稳态正交记忆流形"
 
-# 5. 多话题并发：发散投喂点子池，实验会话带事前预期与工作区认领，实时公告板与背靠背复核
-expnote -g live-mind idea "耗散晶格场" --novelty "负自由能耗散沉淀慢吸引子" --taboo "禁用外层AdamW" --clues C1 --by cat-a
-expnote post "禁用预分配多支，Group B 强制纯局部单通道动力学" --kind directive --by lead
-expnote claim R1 --by cat-b --worktree wt-r1 --expect "遗忘降 >=30% 且纯噪 0 出生"
+# 5. 多话题并发：发散投喂点子池（必填 --family 盆地）、原子认领、背靠背复核与离线诊断记账
+expnote -g live-mind idea "耗散晶格场" --family dissipative-lattice --novelty "负自由能耗散沉淀慢吸引子" --taboo "禁用外层AdamW" --clues C1 --by cat-a
+expnote claim R1 --by cat-b --note "S档2轮验活"
 expnote verify R1 --pass --by codex --evidence "results/audit.md" --note "3种子复现一致"
+expnote verify R2 --kill --same-family R1 --by codex --note "同骨架换皮，锁定盆地"
+expnote log live-mind "离线快照拆因摘要" --by cat-b     # 目标级离线诊断，纳入停滞熵时钟
+expnote decide R3 freeze --evict R1 --lesson "长流胜过 R1"
 expnote unclaim R1 --by cat-b
 
 # 6. 跨目标立路线、复用全局场景与武器

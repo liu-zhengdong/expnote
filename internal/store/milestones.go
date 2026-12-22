@@ -158,6 +158,7 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 		return nil, fmt.Errorf("未找到北极星支柱 %q", opts.ID)
 	}
 	advanced := false
+	realProgress := false
 	if opts.SetTitle {
 		t := strings.TrimSpace(opts.Title)
 		if t == "" {
@@ -175,6 +176,9 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 		}
 		if stage != m.Stage {
 			advanced = true
+			if milestoneStageRank(stage) > milestoneStageRank(m.Stage) {
+				realProgress = true
+			}
 		}
 		m.Stage = stage
 	}
@@ -189,6 +193,7 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 			}
 			if it.ID != m.ChampionID {
 				advanced = true
+				realProgress = true
 			}
 			m.ChampionID = it.ID
 		}
@@ -206,11 +211,27 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 	if advanced {
 		if g := st.FindGoal(m.GoalID); g != nil {
 			m.UpdatedRun = g.TotalRuns
+			if realProgress {
+				st.ViewForGoal(g).ResetStallClock()
+			}
 		}
 	}
 	m.UpdatedAt = now
 	st.UpdatedAt = now
 	return m, nil
+}
+
+func milestoneStageRank(stage string) int {
+	switch stage {
+	case MilestonePrimitive:
+		return 1
+	case MilestoneEndToEnd:
+		return 2
+	case MilestoneBeaten:
+		return 3
+	default:
+		return 0
+	}
 }
 
 // EffectiveWildConvergenceCap returns the maximum consecutive wild specimens allowed

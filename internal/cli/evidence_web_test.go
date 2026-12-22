@@ -29,7 +29,7 @@ func TestStructuredEvidenceFailsAndExportHTML(t *testing.T) {
 	if code, _, errStr := run("scene", "翻车场景"); code != ExitOK {
 		t.Fatalf("scene 2 failed: %s", errStr)
 	}
-	if code, _, errStr := run("route", "物种一号", "--novelty", "局部能量流", "--taboo", "禁全局反传", "--scenes", "S1,S2"); code != ExitOK {
+	if code, _, errStr := run("route", "物种一号", "--family", "local-energy", "--novelty", "局部能量流", "--taboo", "禁全局反传", "--scenes", "S1,S2"); code != ExitOK {
 		t.Fatalf("route failed: %s", errStr)
 	}
 
@@ -47,13 +47,13 @@ func TestStructuredEvidenceFailsAndExportHTML(t *testing.T) {
 		t.Fatalf("expected emerges/fails output, got:\n%s", outStr)
 	}
 
-	// Freeze using only --pos/--neg (no --lesson required) should succeed and emit weapon extraction reminder.
+	// Freeze using only --pos/--neg (no --lesson required) should succeed cleanly without active-delta nag.
 	code, outStr, errStr = run("decide", "R1", "freeze", "--pos", "抗噪极佳", "--neg", "长序列受限")
 	if code != ExitOK {
 		t.Fatalf("decide freeze failed (%d): %s", code, errStr)
 	}
-	if !strings.Contains(outStr, "武器回流提醒") {
-		t.Fatalf("expected weapon extraction hint on wild freeze, got:\n%s", outStr)
+	if strings.Contains(outStr, "武器回流提醒") {
+		t.Fatalf("unexpected active-delta nag on wild freeze:\n%s", outStr)
 	}
 
 	// Show R1 should display structured positive/negative and -fails.
@@ -98,9 +98,11 @@ func TestMilestoneProgressAndWildConvergenceFuse(t *testing.T) {
 		t.Fatalf("milestone add failed (%d): %s", code, errStr)
 	}
 
-	// Accumulate 6 frozen wild specimens without advancing M1 -> triggers CONVERGENCE_REQUIRED.
-	for i := 1; i <= 6; i++ {
-		if code, _, errStr := run("route", "物种", "--novelty", "新机制", "--taboo", "破教条", "--targets", "M1", "--quiet"); code != ExitOK {
+	// Under new dynamics: 3 baselines fill the WILD niche cap (3/3), and 3 closed routes without
+	// milestone progress trigger premise audit + PHASE_LOCKED after 4 stalls; verify milestone advance clears alerts.
+	for i := 1; i <= 3; i++ {
+		fam := "fam-" + string(rune('0'+i))
+		if code, _, errStr := run("route", "物种", "--family", fam, "--novelty", "新机制", "--taboo", "破教条", "--targets", "M1", "--quiet"); code != ExitOK {
 			t.Fatalf("route %d failed: %s", i, errStr)
 		}
 		rid := "R" + string(rune('0'+i))
@@ -109,20 +111,21 @@ func TestMilestoneProgressAndWildConvergenceFuse(t *testing.T) {
 		}
 	}
 
+	// 3 closed routes trigger PREMISE_AUDIT_REQUIRED even in WILD mode!
 	code, outStr, _ := run("status", "--check")
-	if code != ExitGate || !strings.Contains(outStr, "CONVERGENCE_REQUIRED") {
-		t.Fatalf("expected CONVERGENCE_REQUIRED gate after 6 specimens, got code=%d out=%s", code, outStr)
+	if code != ExitGate || !strings.Contains(outStr, "PREMISE_AUDIT_REQUIRED") {
+		t.Fatalf("expected PREMISE_AUDIT_REQUIRED after 3 closed wild routes, got code=%d out=%s", code, outStr)
 	}
 
-	// Advancing milestone M1 resets the specimen counter and clears the convergence fuse!
-	if code, _, errStr := run("milestone", "M1", "--stage", "primitive", "--champion", "R6", "--metric", "0休克+0噪声膨胀", "--gap", "待验长流复利"); code != ExitOK {
+	// Advancing milestone M1 resets stall clock and marks R3 as champion.
+	if code, _, errStr := run("milestone", "M1", "--stage", "primitive", "--champion", "R3", "--metric", "0休克+0噪声膨胀", "--gap", "待验长流复利"); code != ExitOK {
 		t.Fatalf("milestone update failed (%d): %s", code, errStr)
 	}
 	code, outStr, _ = run("status", "--check")
-	if code != ExitOK || strings.Contains(outStr, "CONVERGENCE_REQUIRED") {
-		t.Fatalf("expected convergence fuse cleared after milestone advance, got code=%d out=%s", code, outStr)
+	if code != ExitOK {
+		t.Fatalf("expected clean status after milestone advance, got code=%d out=%s", code, outStr)
 	}
-	if !strings.Contains(outStr, "NORTH STAR PROGRESS") || !strings.Contains(outStr, "Champion:R6") {
+	if !strings.Contains(outStr, "NORTH STAR PROGRESS") || !strings.Contains(outStr, "Champion:R3") {
 		t.Fatalf("expected milestone progress in overview:\n%s", outStr)
 	}
 }

@@ -131,6 +131,7 @@ func TestClueLifecycleDedupAndWildStreak(t *testing.T) {
 	for i := 1; i <= DefaultMaxInternalStreak; i++ {
 		if _, err := v.AddRoute(AddRouteOptions{
 			Title:     "Internal Species",
+			Family:    "internal-fam-" + string(rune('0'+i)),
 			Novelty:   "pure internal idea",
 			Taboo:     "no backprop",
 			Candidate: true,
@@ -149,6 +150,7 @@ func TestClueLifecycleDedupAndWildStreak(t *testing.T) {
 	// 7. Add a wild route anchored on C2 -> resets streak & marks C2 as used
 	r4, err := v.AddRoute(AddRouteOptions{
 		Title:     "Cascade Mechanical Synapse",
+		Family:    "mech-cascade",
 		Novelty:   "双稳态势能面耦合幂律级联突触",
 		Taboo:     "禁用外层优化器",
 		Clues:     "C2",

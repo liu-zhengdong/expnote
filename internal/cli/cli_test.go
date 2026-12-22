@@ -150,7 +150,7 @@ func TestCLISparkTier3AuditWildAndImport(t *testing.T) {
 	if code, _, _ := runCLI(t, storePath, "-g", "p3", "route", "普通乐高"); code != ExitGate {
 		t.Fatalf("expected wild anti-Lego gate, got %d", code)
 	}
-	if code, _, errOut := runCLI(t, storePath, "-g", "p3", "route", "复数振子场", "--novelty", "阻尼振子相位编码", "--taboo", "禁用外层AdamW"); code != ExitOK {
+	if code, _, errOut := runCLI(t, storePath, "-g", "p3", "route", "复数振子场", "--family", "oscillator-field", "--novelty", "阻尼振子相位编码", "--taboo", "禁用外层AdamW"); code != ExitOK {
 		t.Fatalf("wild route failed (%d): %s", code, errOut)
 	}
 
@@ -199,12 +199,12 @@ func TestCLIMultiTopicConcurrentWildWorkflow(t *testing.T) {
 	// Valid ideas via EXPNOTE_ACTOR and --by land in [IDEA POOL].
 	t.Setenv("EXPNOTE_ACTOR", "宪宪")
 	code, out, errOut := runCLI(t, storePath, "-g", "live-mind", "idea", "耗散晶格场",
-		"--novelty", "局部负自由能耗散晶格沉淀慢吸引子", "--taboo", "禁用外层AdamW优化器")
+		"--family", "dissipative-lattice", "--novelty", "局部负自由能耗散晶格沉淀慢吸引子", "--taboo", "禁用外层AdamW优化器")
 	if code != ExitOK || !strings.Contains(out, "[IDEA POOL (待验点子池 | 1)]") || !strings.Contains(out, "提出:宪宪") {
 		t.Fatalf("idea R2 failed (%d): out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = runCLI(t, storePath, "-g", "live-mind", "idea", "相位干涉谐波网",
-		"--novelty", "复数振子谐波干涉编码记忆", "--taboo", "禁用实数静态权重矩阵", "--by", "斑斑")
+		"--family", "harmonic-wave", "--novelty", "复数振子谐波干涉编码记忆", "--taboo", "禁用实数静态权重矩阵", "--by", "斑斑")
 	if code != ExitOK || !strings.Contains(out, "[IDEA POOL (待验点子池 | 2)]") || !strings.Contains(out, "提出:斑斑") {
 		t.Fatalf("idea R3 failed (%d): out=%s err=%s", code, out, errOut)
 	}
@@ -236,7 +236,7 @@ func TestCLIMultiTopicConcurrentWildWorkflow(t *testing.T) {
 	if code, _, errOut := runCLI(t, storePath, "log", "R3", "R3并行首轮活学成功", "--effect", "support", "--cost", "S", "--by", "砚砚-exp2"); code != ExitOK {
 		t.Fatalf("R3 log should not be blocked by R2 cap (%d): %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, storePath, "-g", "live-mind", "idea", "第三物种", "--novelty", "生态位竞争", "--taboo", "禁用全局softmax", "--by", "宪宪"); code != ExitOK {
+	if code, _, errOut := runCLI(t, storePath, "-g", "live-mind", "idea", "第三物种", "--family", "niche-game", "--novelty", "生态位竞争", "--taboo", "禁用全局softmax", "--by", "宪宪"); code != ExitOK {
 		t.Fatalf("new idea should not be blocked by R2 cap (%d): %s", code, errOut)
 	}
 

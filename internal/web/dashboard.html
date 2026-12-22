@@ -654,11 +654,13 @@ function renderRightInspector(g) {
           <span class="mono">${r.id}</span>
           <span>${esc(r.short)}</span>
           <span class="pill ${sm.cls}">${sm.label}</span>
-          ${r.owner ? `<span class="pill pill-blue">${esc(r.owner)}</span>` : ""}
+          ${r.owner ? `<span class="pill pill-blue">${esc(r.owner)}${r.claimWorktree ? ` · ${esc(r.claimWorktree)}` : ""}</span>` : ""}
+          ${verifyPillHtml(r.verifications)}
         </div>
         <button class="action-btn ${inCmp ? 'is-ghost' : ''}" data-add-cmp="${r.id}">${inCmp ? "已在对比" : "+ 对比"}</button>
       </div>
       <div class="kv-text" style="font-size:12px;color:var(--ink-2)">${esc(r.title)}</div>
+      ${r.claimExpect ? `<div class="kv-block"><div class="kv-label">🎯 跑前押注预期</div><div class="kv-text">${esc(r.claimExpect)}</div></div>` : ""}
 
       <div class="kv-block">
         <div class="kv-label">本方案原料来源（左缝曲线已标出直接流入）</div>
@@ -714,9 +716,10 @@ function renderRightInspector(g) {
             ...(rn.emerges || []).map(s => `<span class="pill pill-green mono">+${s}</span>`),
             ...(rn.fails || []).map(s => `<span class="pill pill-danger mono">-${s}</span>`),
           ].join(" ");
-          return `<div class="run-row"><span class="pill ${cls} mono">${rn.cost}·${rn.effect.slice(0,3)}</span><span style="flex:1">${tags ? tags + " " : ""}${esc(rn.summary)}</span></div>`;
+          return `<div class="run-row"><span class="pill ${cls} mono">${rn.cost}·${rn.effect.slice(0,3)}</span><span style="flex:1">${tags ? tags + " " : ""}${esc(rn.summary)}${rn.expected ? `<div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">🎯 跑前预期: ${esc(rn.expected)}</div>` : ""}</span></div>`;
         }).join("")}
       </div>` : ""}
+      ${renderVerificationsHtml(r.verifications)}
     </div>`;
   }
 
@@ -751,7 +754,7 @@ function renderRightInspector(g) {
     return `
     <div class="panel-box">
       <div class="col-head" style="margin-bottom:6px">
-        <div class="col-title"><span class="mono">◈ ${d.id}</span><span>${esc(d.short)}</span><span class="pill pill-purple">${d.status === "active" ? "可复用武器" : "实证资产"}</span></div>
+        <div class="col-title"><span class="mono">◈ ${d.id}</span><span>${esc(d.short)}</span><span class="pill pill-purple">${d.status === "active" ? "可复用武器" : "实证资产"}</span>${verifyPillHtml(d.verifications)}</div>
       </div>
       <div class="kv-text" style="font-weight:500">${esc(d.title)}</div>
       <div class="kv-block">
@@ -764,6 +767,7 @@ function renderRightInspector(g) {
       ${d.gain ? `<div class="kv-block"><div class="kv-label">✅ 实证正向增益</div><div class="kv-text">${esc(d.gain)}</div></div>` : ""}
       ${d.scope ? `<div class="kv-block"><div class="kv-label">❌ 诚实适用边界 / 失效前提</div><div class="kv-text">${esc(d.scope)}</div></div>` : ""}
       ${d.codeRef ? `<div class="kv-block"><div class="kv-label">源码入口</div><div class="kv-text mono" style="font-size:11.5px">${esc(d.codeRef)}</div></div>` : ""}
+      ${renderVerificationsHtml(d.verifications)}
     </div>`;
   }
   if (sel.type === "milestone") {
@@ -773,7 +777,7 @@ function renderRightInspector(g) {
     return `
     <div class="panel-box">
       <div class="col-head" style="margin-bottom:6px">
-        <div class="col-title"><span class="mono">${m.id}</span><span>北极星能力支柱</span><span class="pill ${stInfo.cls}">${stInfo.label}</span></div>
+        <div class="col-title"><span class="mono">${m.id}</span><span>北极星能力支柱</span><span class="pill ${stInfo.cls}">${stInfo.label}</span>${verifyPillHtml(m.verifications)}</div>
         ${m.championId ? `<button class="id-chip" data-select="route:${m.championId}" style="background:var(--green-tint);color:var(--green-ink)">保持者 ${m.championId}</button>` : `<span class="pill pill-neutral">暂无保持者</span>`}
       </div>
       <div class="kv-text" style="font-weight:650;color:var(--ink-strong)">${esc(m.title)}</div>
@@ -793,8 +797,45 @@ function renderRightInspector(g) {
         <div class="kv-label">关联/冲刺该支柱的方案</div>
         <div class="chip-wrap">${m.targetedBy.map(rid => `<button class="id-chip" data-select="route:${rid}">${rid} ${esc(rMap.get(rid)?.short || "")}</button>`).join("")}</div>
       </div>` : ""}
+      ${renderVerificationsHtml(m.verifications)}
     </div>`;
   }
+  return "";
+}
+
+function verifyPillHtml(list) {
+  if (!list || !list.length) return "";
+  const v = list[list.length - 1];
+  return v.verdict === "challenge"
+    ? `<span class="pill pill-danger">⚡ ${esc(v.by)}质疑</span>`
+    : `<span class="pill pill-green">✓ ${esc(v.by)}复核</span>`;
+}
+
+function renderVerificationsHtml(list) {
+  if (!list || !list.length) return "";
+  return `<div class="kv-block">
+    <div class="kv-label">背靠背独立复核（${list.length}）</div>
+    ${list.map(v => {
+      const cls = v.verdict === "challenge" ? "pill-danger" : "pill-green";
+      const lbl = v.verdict === "challenge" ? "质疑" : "通过";
+      return `<div class="run-row"><span class="pill ${cls}">${lbl} · ${esc(v.by)}</span><span style="flex:1">${esc(v.note || "")}${v.evidence ? `<div class="mono" style="font-size:11px;color:var(--ink-3);margin-top:2px">证据: ${esc(v.evidence)}</div>` : ""}</span></div>`;
+    }).join("")}
+  </div>`;
+}
+
+function postKindBadge(kind) {
+  if (kind === "warn") return { cls: "pill-danger", lbl: "预警" };
+  if (kind === "directive") return { cls: "pill-amber", lbl: "约束指令" };
+  if (kind === "sync") return { cls: "pill-blue", lbl: "同步" };
+  return { cls: "pill-teal", lbl: "提示" };
+}
+
+function refSelectAttr(ref) {
+  const u = (ref || "").toUpperCase();
+  if (u.startsWith("R")) return `data-select="route:${u}"`;
+  if (u.startsWith("D")) return `data-select="delta:${u}"`;
+  if (u.startsWith("C")) return `data-select="clue:${u}"`;
+  if (u.startsWith("M")) return `data-select="milestone:${u}"`;
   return "";
 }
 
@@ -931,6 +972,29 @@ function render() {
           ${m.gap ? `<div class="ms-gap">缺口：${esc(m.gap)}</div>` : ""}
         </button>`;
       }).join("")}
+    </section>` : ""}
+
+    ${(g.posts && g.posts.length) ? `
+    <section class="panel-box" style="margin-bottom:12px;padding:10px 14px" aria-label="实时公告板">
+      <div class="col-head" style="margin-bottom:6px">
+        <span class="col-title">📌 实时公告板（跨 Agent 预警 / 约束指令 / 同步）</span>
+        <span class="col-sub">${g.posts.length} 条未关闭</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${g.posts.map(p => {
+          const kb = postKindBadge(p.kind);
+          return `<div style="display:flex;align-items:baseline;gap:8px;font-size:12.5px;flex-wrap:wrap">
+            <span class="mono" style="font-size:11px;color:var(--ink-3)">${p.pinned ? "📌" : ""}${esc(p.id)}</span>
+            <span class="pill ${kb.cls}">${kb.lbl}</span>
+            <span style="flex:1;color:var(--ink-strong)">${esc(p.message)}</span>
+            ${(p.refs || []).map(rf => {
+              const sel = refSelectAttr(rf);
+              return sel ? `<button class="id-chip mono" ${sel}>${esc(rf)}</button>` : `<span class="pill pill-neutral mono">${esc(rf)}</span>`;
+            }).join("")}
+            ${p.by ? `<span style="font-size:11px;color:var(--ink-3)">by ${esc(p.by)}${p.age ? " · " + esc(p.age) : ""}</span>` : ""}
+          </div>`;
+        }).join("")}
+      </div>
     </section>` : ""}
 
     ${(g.convergence && g.convergence.triggered) ? `

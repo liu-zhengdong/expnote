@@ -52,6 +52,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdScene(gf, subArgs, stdout, stderr)
 	case "milestone", "milestones", "ms":
 		return cmdMilestone(gf, subArgs, stdout, stderr)
+	case "post":
+		return cmdPost(gf, subArgs, stdout, stderr)
+	case "board":
+		return cmdBoard(gf, subArgs, stdout, stderr)
+	case "verify":
+		return cmdVerify(gf, subArgs, stdout, stderr)
 	case "delta", "deltas":
 		return cmdDelta(gf, subArgs, stdout, stderr)
 	case "clue", "clues":
@@ -657,12 +663,14 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 	why := fs.String("why", "", "标注高潜力/有趣的理由")
 	by := fs.String("by", "", "提出者/执行者名称（省略时自动读环境变量 EXPNOTE_ACTOR）")
 	note := fs.String("note", "", "立项即认领时的简短备注（仅活跃路线生效）")
+	expect := fs.String("expect", "", "跑前押注预期：开跑前显式写下预期结果，记账时自动对账防事后找补")
+	worktree := fs.String("worktree", "", "可选：声明占用的 worktree/分支/GPU 资源提示，避免并发撞车")
 	candidate := fs.Bool("candidate", defaultCandidate, "投入待验点子池 [IDEA POOL]，不占坑开跑")
 	quiet := fs.Bool("quiet", false, "不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"candidate": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "targets": true, "deltas": true, "clues": true, "tag": true, "why": true, "by": true, "note": true},
+		map[string]bool{"solves": true, "e2e": true, "ceiling": true, "breaks": true, "novelty": true, "taboo": true, "hybrid": true, "scenes": true, "targets": true, "deltas": true, "clues": true, "tag": true, "why": true, "by": true, "note": true, "expect": true, "worktree": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -709,6 +717,8 @@ func addRouteCommand(gf globalFlags, args []string, defaultCandidate bool, stdou
 			TagWhy:    *why,
 			By:        actor,
 			ClaimNote: *note,
+			Expect:    *expect,
+			Worktree:  *worktree,
 			Candidate: *candidate,
 		})
 		return rErr == nil, rErr
@@ -740,21 +750,23 @@ func cmdClaim(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	by := fs.String("by", "", "认领执行者名称（省略时自动读环境变量 EXPNOTE_ACTOR）")
-	note := fs.String("note", "", "认领备注（如工作树名或本轮验证目标）")
+	note := fs.String("note", "", "认领备注（如本轮验证目标）")
+	expect := fs.String("expect", "", "跑前押注预期（下次 log 自动快照对账，防事后找补）")
+	worktree := fs.String("worktree", "", "可选：声明占用的 worktree/分支/GPU，提醒并发同伴避让")
 	breaks := fs.String("breaks", "", "若目标已触发三阶破框审计，可在领跑备选点子时补全打破的不变件声明")
 	force := fs.Bool("force", false, "强制接管已被他人认领的路线（确认对方已停止时使用）")
 	quiet := fs.Bool("quiet", false, "不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"force": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"by": true, "note": true, "breaks": true},
+		map[string]bool{"by": true, "note": true, "expect": true, "worktree": true, "breaks": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
 	}
 	pos := fs.Args()
 	if len(pos) < 1 {
-		fmt.Fprintln(stderr, "用法: expnote claim <R#|F#> --by <名称> [--note \"S档2轮验活\"] [--force]")
+		fmt.Fprintln(stderr, "用法: expnote claim <R#|F#> --by <名称> [--expect \"跑前预期\"] [--worktree \"wt-r64\"] [--note \"S档2轮验活\"] [--force]")
 		return ExitError
 	}
 	itemID := pos[0]
@@ -775,11 +787,13 @@ func cmdClaim(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			return false, rErr
 		}
 		it, rErr = v.ClaimItem(store.ClaimOptions{
-			ItemID: itemID,
-			By:     actor,
-			Note:   *note,
-			Breaks: *breaks,
-			Force:  *force,
+			ItemID:   itemID,
+			By:       actor,
+			Note:     *note,
+			Expect:   *expect,
+			Worktree: *worktree,
+			Breaks:   *breaks,
+			Force:    *force,
 		})
 		return rErr == nil, rErr
 	})
@@ -790,7 +804,14 @@ func cmdClaim(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	if it.ClaimNote != "" {
 		noteSuffix = fmt.Sprintf("（%s）", it.ClaimNote)
 	}
-	fmt.Fprintf(stdout, "👷 已认领 %s (%s) -> 推进中 | 认领人: %s%s\n", it.ID, v.Store.GoalLabel(v.Goal.ID), it.Owner, noteSuffix)
+	wtSuffix := ""
+	if it.ClaimWorktree != "" {
+		wtSuffix = fmt.Sprintf(" | worktree:%s", it.ClaimWorktree)
+	}
+	fmt.Fprintf(stdout, "👷 已认领 %s (%s) -> 推进中 | 认领人: %s%s%s\n", it.ID, v.Store.GoalLabel(v.Goal.ID), it.Owner, noteSuffix, wtSuffix)
+	if it.ClaimExpect != "" {
+		fmt.Fprintf(stdout, "  🎯 跑前预期: %s\n", it.ClaimExpect)
+	}
 	if !*quiet {
 		fmt.Fprintln(stdout)
 		RenderOverview(stdout, v)
@@ -912,6 +933,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	effect := fs.String("effect", "", "实验证据效应: support | refute | inconclusive")
 	cost := fs.String("cost", store.CostS, "实验成本档位: S(快探针) | M(中等验证) | L(重算力/正式卷)")
+	expect := fs.String("expect", "", "可选：显式指定本次实验的事前预期（省略时自动继承 claim --expect）")
 	scenes := fs.String("scenes", "", "本次实验触及/探测的具体场景 ID（逗号分隔，如 S1,S2）")
 	emerges := fs.String("emerges", "", "本次正向实验证实已涌现的具体场景 ID（逗号分隔，仅配合 support）")
 	fails := fs.String("fails", "", "本次实验反向翻车/证伪的具体场景 ID（逗号分隔，如 S3,S6）")
@@ -926,7 +948,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 
 	ordered := reorderArgs(args,
 		map[string]bool{"resolve": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"effect": true, "cost": true, "scenes": true, "emerges": true, "fails": true, "advances": true, "pos": true, "neg": true, "sparks": true, "spark-note": true, "by": true},
+		map[string]bool{"effect": true, "cost": true, "expect": true, "scenes": true, "emerges": true, "fails": true, "advances": true, "pos": true, "neg": true, "sparks": true, "spark-note": true, "by": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -958,6 +980,7 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		res, rErr = v.LogRun(store.LogOptions{
 			ItemID:   itemID,
 			Summary:  summary,
+			Expected: *expect,
 			Effect:   *effect,
 			Cost:     *cost,
 			Scenes:   *scenes,
@@ -1003,6 +1026,9 @@ func cmdLog(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "已记录 Run #%d -> %s (%s) [%s | %s%s]%s: %s\n",
 		res.Run.Seq, res.Item.ID, v.Store.GoalLabel(v.Goal.ID), res.Run.Effect, res.Run.EffectiveCost(), byText, resolvedText, res.Run.Summary)
+	if res.Run.Expected != "" {
+		fmt.Fprintf(stdout, "🎯 预期对账: 跑前押注 %q -> 实测 [%s]\n", res.Run.Expected, res.Run.Effect)
+	}
 	if len(res.EmergedScenes) > 0 {
 		fmt.Fprintf(stdout, "✓ 已证实具体场景涌现: %s\n", strings.Join(res.EmergedScenes, ", "))
 	}
@@ -1834,6 +1860,10 @@ func cmdShow(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		RenderMilestoneDetail(stdout, st, m)
 		return ExitOK
 	}
+	if p := st.FindPost(ref); p != nil {
+		RenderPostDetail(stdout, st, p)
+		return ExitOK
+	}
 	if d := st.FindDelta(ref); d != nil {
 		RenderDeltaDetail(stdout, st, d)
 		return ExitOK
@@ -1988,6 +2018,13 @@ func printHelp(w io.Writer) {
                         追踪目标北极星核心能力支柱进度（M#），配合 WILD 收敛熔断阀防止无尽横向组合
   expnote milestone <M#> [--stage ...] [--champion R#] [--metric "..."] [--gap "..."]
 
+  expnote post "短消息" [--kind warn|tip|directive|sync] [--ref R63,M2] [--pin] [--by 名称]
+                        轻量实时公告板（B#）：同步考场毒药预警、底层数值边界、异构破框约束指令（directive 默认置顶）
+  expnote post <B#> [--pin | --unpin | --resolve --note "说明" | --reopen]
+  expnote board [--all] [--kind warn|tip|directive|sync] [--limit N]
+  expnote verify <R#|F#|D#|M#> --verdict pass|challenge --by <名称> [--evidence "audit.md"] [--note "..."]
+                        背靠背独立复核/质疑（硬拦截作者自签 pass，支持 --pass / --challenge 简写）
+
   expnote delta ["小武器名"] [--from R#] [--domain 领域] [--gain "..."] [--scope "..."] [--code "..."] [--proven] [--all]
                         单轨全局正向武器库，所有目标可直接通过 route --deltas <D#> 复用
   expnote delta <D#|KEY> [--prove --domain ... --beats "..." --gain "..." --scope "..." --code "..."] [--narrow --scope "..."] [--retire | --reopen]
@@ -2003,8 +2040,8 @@ func printHelp(w io.Writer) {
 
   expnote idea "点子构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--clues C1] [--scenes S1] [--deltas D1] [--by 名称]
                         多话题并发发散：往待验点子池 [IDEA POOL] 投喂新物种/备选路线（等价 route --candidate）
-  expnote claim <R#|F#> --by <名称> [--note "验证目标"] [--force]
-                        原子认领路线进入 [IN FLIGHT] 开跑（已被人领走时返回退出码 2 防撞车，--force 可接管）
+  expnote claim <R#|F#> --by <名称> [--expect "跑前预期"] [--worktree "wt-r64"] [--note "验证目标"] [--force]
+                        原子认领路线进入 [IN FLIGHT] 开跑（已被人领走时返回退出码 2 防撞车，--expect 自动带入下次 log 对账）
   expnote unclaim <R#|F#> [--by <名称>] [--force]   释放认领（0 轮路线自动退回 [IDEA POOL]）
   expnote route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--breaks "..."] [--novelty "..." --taboo "..."] [--by 名称] [--candidate]
   expnote flaw "矛盾" --under <R#|F#> [--by 名称]    按全局 ID 自动定位目标，无需切目录
@@ -2024,7 +2061,7 @@ func printHelp(w io.Writer) {
   EXPNOTE_HOME / EXPNOTE_FILE  覆写全局存储目录或文件路径
   OPENALEX_API_KEY      可选：OpenAlex 免费个人 Key（不设也可免 Key 直用）
 
-  expnote show <G#|slug|R#|F#|S#|D#|C#|KEY> 全局直查任意对象详情
+  expnote show <G#|slug|R#|F#|S#|D#|C#|M#|B#|KEY> 全局直查任意对象详情
   expnote search <关键词>                   跨全部目标搜路线、教训、场景、武器与外部线索
   expnote import <old/.expnote.json> [--slug name] [--dir path]
   expnote import --deltas-json <deltas.json>

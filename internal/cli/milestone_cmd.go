@@ -213,6 +213,9 @@ func RenderMilestoneList(w io.Writer, st *store.Store, goalID string) {
 		if m.ChampionID != "" {
 			champ = "Champion:" + m.ChampionID
 		}
+		if vb := verificationBadge(m.Verifications); vb != "" {
+			champ += " | " + vb
+		}
 		fmt.Fprintf(w, "  %s %s %s  [%s | %s]\n", milestoneStageBar(m.Stage), m.ID, m.Title, milestoneStageLabel(m.Stage), champ)
 		if m.Metric != "" {
 			fmt.Fprintf(w, "      实测: %s\n", m.Metric)
@@ -238,6 +241,7 @@ func RenderMilestoneDetail(w io.Writer, st *store.Store, m *store.Milestone) {
 	if m.Gap != "" {
 		fmt.Fprintf(w, "  核心缺口: %s\n", m.Gap)
 	}
+	renderVerificationsBlock(w, m.Verifications)
 	var targeted []string
 	for _, it := range st.Items {
 		if it.GoalID == m.GoalID && it.Kind == store.KindRoute {

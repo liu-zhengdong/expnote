@@ -520,6 +520,8 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 				it.Owner = ""
 				it.ClaimedAt = nil
 				it.ClaimNote = ""
+				it.ClaimExpect = ""
+				it.ClaimWorktree = ""
 				it.Probation = false
 				it.ReviewRequired = false
 				it.ReviewReason = ""
@@ -537,6 +539,8 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 				it.Owner = ""
 				it.ClaimedAt = nil
 				it.ClaimNote = ""
+				it.ClaimExpect = ""
+				it.ClaimWorktree = ""
 				it.ReviewRequired = false
 				it.ReviewReason = ""
 				it.ApprovedBudget = 0
@@ -600,6 +604,12 @@ func (st *Store) MergeGoal(srcRef, dstRef string, opts MergeGoalOptions) (*Merge
 	}
 
 	// 4. Merge bound directories (deduplicated).
+	for _, p := range st.Posts {
+		if strings.EqualFold(p.GoalID, src.ID) {
+			p.GoalID = dst.ID
+			p.UpdatedAt = now
+		}
+	}
 	for _, dir := range src.Dirs {
 		exists := false
 		for _, existing := range dst.Dirs {
@@ -756,12 +766,34 @@ func (st *Store) Search(query string) []SearchHit {
 			})
 		}
 	}
+	for _, p := range st.Posts {
+		if snip, ok := match(p.ID, p.Kind, p.Message, p.By, p.Resolution, strings.Join(p.Refs, " ")); ok {
+			ref := "全局"
+			if p.GoalID != "" {
+				ref = st.GoalLabel(p.GoalID)
+			}
+			hits = append(hits, SearchHit{
+				Kind:    "post",
+				ID:      p.ID,
+				GoalRef: ref,
+				Status:  p.Status,
+				Title:   p.Message,
+				Snippet: snip,
+			})
+		}
+	}
 	for _, it := range st.Items {
 		var runTexts []string
 		for _, r := range it.Runs {
+			if r.Expected != "" {
+				runTexts = append(runTexts, r.Expected)
+			}
 			runTexts = append(runTexts, r.Summary)
 		}
-		if snip, ok := match(it.ID, it.Title, it.Lesson, it.Solves, it.EndToEnd, it.Ceiling, it.Breaks, it.Novelty, it.Taboo, it.TagWhy, strings.Join(runTexts, " | ")); ok {
+		for _, v := range it.Verifications {
+			runTexts = append(runTexts, v.By, v.Evidence, v.Note)
+		}
+		if snip, ok := match(it.ID, it.Title, it.Lesson, it.Solves, it.EndToEnd, it.Ceiling, it.Breaks, it.Novelty, it.Taboo, it.TagWhy, it.ClaimExpect, it.ClaimWorktree, strings.Join(runTexts, " | ")); ok {
 			hits = append(hits, SearchHit{
 				Kind:    it.Kind,
 				ID:      it.ID,

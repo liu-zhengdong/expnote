@@ -19,9 +19,12 @@
    - 任何目录、任何会话下，凭借全局唯一的 `R#` / `F#` 可直接执行 `claim`、`unclaim`、`flaw --under`、`log`、`tag`、`spark`、`decide`、`show`，无需先 `cd` 或指定 `-g`。
    - 总览默认将 **`[IN FLIGHT]`（并行推进中）** 与 **`[IDEA POOL]`（待验点子池）** 置顶，历史已封存基线与死因教训默认展示精简摘要（完整全文见 `--all` 或 `expnote show <R#>`）。
    - `abandon` 排除路线必填 `--lesson` 死因教训，永久留在 `[EXCLUDED ROUTES & LESSONS]`；`freeze` 封存为 `[BASELINES]` 赛马对照基线。
-5. **多话题并发协作（`idea` + `claim` / `unclaim`）**：
-   - 同一研究目标支持多个独立会话并行推进：发散会话并发用 `expnote idea "..."`（等价 `route --candidate`）往 `[IDEA POOL]` 投喂新物种/备选构想；实验会话用 `expnote claim <R#> --by <名称> [--note "..."]` 在 `flock` 锁内原子认领进入 `[IN FLIGHT]`（若已被他人领走直接返回退出码 `2` 防撞车，确认停摆后可 `--force` 接管，`unclaim` 释放认领）。
-   - 单条路线的触顶/连败/深度红灯仅阻塞自身支线，不连坐拦截其他并发路线或新点子；非认领人（如独立审校者）执行 `log` 不被硬拦，仅提示当前认领人；所有命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR` 记录参与者。
+5. **多话题并发协作（`idea` + `claim` / `unclaim` + 实时公告板 `B#` + 事前预期 + 背靠背复核）**：
+   - 同一研究目标支持多个独立会话并行推进：发散会话并发用 `expnote idea "..."`（等价 `route --candidate`）往 `[IDEA POOL]` 投喂新物种/备选构想；实验会话用 `expnote claim <R#> --by <名称> [--expect "跑前押注预期"] [--worktree "wt-r#"] [--note "..."]` 在 `flock` 锁内原子认领进入 `[IN FLIGHT]`（已被他人领走返回退出码 `2` 防撞车）。
+   - **事前预期对账（Pre-run Expectation）**：`claim --expect`（或 `route --expect`）写下跑前预期，下次 `expnote log` 自动将其快照进该条 `Run` 并清零待下轮重设，在 `log`/`show`/看板中把「跑前押注 vs 实测」并排显影，防事后找补并凸显反常识奇异信号。
+   - **轻量实时公告板（`expnote post` / `board` · `B#`）**：支持 `warn`（考场毒药/数值边界预警）、`tip`（临场小发现）、`directive`（异构破框约束指令，默认置顶 📌）、`sync`（进度/资源播报），总览只展示置顶 + 最近 5 条防刷屏，处理完可 `--resolve` 撤下。
+   - **背靠背独立复核（`expnote verify`）**：对 `R#` / `F#` / `D#` / `M#` 记录 `--verdict pass|challenge`（支持 `--pass` / `--challenge` 简写）与 `--evidence`，硬拦截最新产物执行者自签 `pass`（退出码 `2`），并在总览与 `alpha` 中亮出 `✓复核` / `⚡质疑` 徽章。
+   - 单条路线的触顶/连败/深度红灯仅阻塞自身支线，不连坐拦截其他并发路线或新点子；所有命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR` 记录参与者。
 6. **三阶轻门禁与 Meta Method 预算引导**：
    - 限制单条路线未解决矛盾深度（默认 `3`）、同节点连败阻尼（默认 `3`）、以及 `0->1` 期单路线探索硬上限（默认 `4` 轮，到期剥夺自批 `continue` 权，强制 `freeze` 或 `abandon`）。
    - 连续封闭 `3` 条路线未破 `0->1` 触发三阶破框审计：`expnote audit --invariants "..." --bottleneck "..."` + `expnote route --breaks "..."`。
@@ -71,9 +74,11 @@ expnote -g live-mind clue "Memory Formation in Adaptive Mechanical Networks" \
   --source arxiv:2612.16764 --year 2026 --field q-bio.NC \
   --mech "双稳态力学神经元经忆阻突触形成多稳态正交记忆流形"
 
-# 5. 多话题并发：发散会话投喂点子池（可挂 --clues C#），实验会话原子认领开跑
+# 5. 多话题并发：发散投喂点子池，实验会话带事前预期与工作区认领，实时公告板与背靠背复核
 expnote -g live-mind idea "耗散晶格场" --novelty "负自由能耗散沉淀慢吸引子" --taboo "禁用外层AdamW" --clues C1 --by cat-a
-expnote claim R1 --by cat-b --note "S档2轮验活"
+expnote post "禁用预分配多支，Group B 强制纯局部单通道动力学" --kind directive --by lead
+expnote claim R1 --by cat-b --worktree wt-r1 --expect "遗忘降 >=30% 且纯噪 0 出生"
+expnote verify R1 --pass --by codex --evidence "results/audit.md" --note "3种子复现一致"
 expnote unclaim R1 --by cat-b
 
 # 6. 跨目标立路线、复用全局场景与武器
@@ -103,4 +108,4 @@ expnote show D1
 
 - `0`：正常
 - `1`：参数或 I/O 错误
-- `2`：触发笔记本轻门禁（补丁链超深 / 连续无进展待表态 / 路线触顶 / 三阶破框 / WILD 防乐高 / 并发认领冲突 / `status --check` 存在严重告警）
+- `2`：触发笔记本轻门禁（补丁链超深 / 连续无进展待表态 / 路线触顶 / 三阶破框 / WILD 防乐高 / 并发认领冲突 / 背靠背自签 pass 拦截 / `status --check` 存在严重告警）

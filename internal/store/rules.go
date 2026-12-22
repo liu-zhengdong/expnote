@@ -427,6 +427,8 @@ type AddRouteOptions struct {
 	TagWhy    string
 	By        string
 	ClaimNote string
+	Expect    string
+	Worktree  string
 	Candidate bool
 }
 
@@ -452,6 +454,8 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 	hybrid := strings.TrimSpace(opts.Hybrid)
 	by := strings.TrimSpace(opts.By)
 	claimNote := strings.TrimSpace(opts.ClaimNote)
+	claimExpect := strings.TrimSpace(opts.Expect)
+	claimWorktree := strings.TrimSpace(opts.Worktree)
 
 	scenes, err := v.Store.ParseSceneIDs(opts.Scenes)
 	if err != nil {
@@ -533,6 +537,11 @@ func (v *GoalView) AddRoute(opts AddRouteOptions) (*Item, error) {
 		it.Owner = by
 		it.ClaimedAt = &claimedAt
 		it.ClaimNote = claimNote
+		it.ClaimExpect = claimExpect
+		it.ClaimWorktree = claimWorktree
+	} else if !opts.Candidate {
+		it.ClaimExpect = claimExpect
+		it.ClaimWorktree = claimWorktree
 	}
 	v.Store.Items = append(v.Store.Items, it)
 
@@ -602,11 +611,13 @@ func (v *GoalView) checkParadigmShiftGate(breaks string) error {
 }
 
 type ClaimOptions struct {
-	ItemID string
-	By     string
-	Note   string
-	Breaks string
-	Force  bool
+	ItemID   string
+	By       string
+	Note     string
+	Expect   string
+	Worktree string
+	Breaks   string
+	Force    bool
 }
 
 // ClaimItem atomically claims a candidate or active item for an experiment worker.
@@ -664,6 +675,12 @@ func (v *GoalView) ClaimItem(opts ClaimOptions) (*Item, error) {
 	if note := strings.TrimSpace(opts.Note); note != "" || !sameOwner {
 		it.ClaimNote = note
 	}
+	if expect := strings.TrimSpace(opts.Expect); expect != "" || !sameOwner {
+		it.ClaimExpect = expect
+	}
+	if wt := strings.TrimSpace(opts.Worktree); wt != "" || !sameOwner {
+		it.ClaimWorktree = wt
+	}
 	if it.Status == StatusCandidate || it.Status == StatusPaused {
 		it.Status = StatusActive
 	}
@@ -698,6 +715,8 @@ func (v *GoalView) UnclaimItem(itemID, by string, force bool) (*Item, bool, erro
 	it.Owner = ""
 	it.ClaimedAt = nil
 	it.ClaimNote = ""
+	it.ClaimExpect = ""
+	it.ClaimWorktree = ""
 	returnedToPool := false
 	if it.Kind == KindRoute && it.Status == StatusActive && v.SubtreeRunCount(it.ID) == 0 && len(v.ChildrenOf(it.ID)) == 0 {
 		it.Status = StatusCandidate
@@ -720,6 +739,8 @@ func (v *GoalView) clearSubtreeOwnership(itemID string) {
 	it.Owner = ""
 	it.ClaimedAt = nil
 	it.ClaimNote = ""
+	it.ClaimExpect = ""
+	it.ClaimWorktree = ""
 	for _, ch := range v.ChildrenOf(it.ID) {
 		v.clearSubtreeOwnership(ch.ID)
 	}
@@ -1346,6 +1367,7 @@ afterSparkHint:
 type LogOptions struct {
 	ItemID   string
 	Summary  string
+	Expected string
 	Effect   string
 	Cost     string
 	Scenes   string
@@ -1524,10 +1546,15 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 
 	now := time.Now().UTC()
 	by := strings.TrimSpace(opts.By)
+	expected := strings.TrimSpace(opts.Expected)
+	if expected == "" {
+		expected = strings.TrimSpace(it.ClaimExpect)
+	}
 	v.Goal.TotalRuns++
 	run := Run{
 		Seq:       v.Goal.TotalRuns,
 		By:        by,
+		Expected:  expected,
 		Summary:   summary,
 		Effect:    effect,
 		Cost:      cost,
@@ -1539,6 +1566,7 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+	it.ClaimExpect = ""
 	for _, mid := range advancedMilestones {
 		if m := v.Store.FindMilestone(mid); m != nil {
 			m.UpdatedRun = v.Goal.TotalRuns
@@ -1808,6 +1836,8 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 			it.Owner = ""
 			it.ClaimedAt = nil
 			it.ClaimNote = ""
+			it.ClaimExpect = ""
+			it.ClaimWorktree = ""
 		}
 		if target.Status == StatusPaused || target.Status == StatusCandidate {
 			target.Status = StatusActive

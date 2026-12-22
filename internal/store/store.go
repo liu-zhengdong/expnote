@@ -60,6 +60,7 @@ func NewStore() *Store {
 		Version:    CurrentVersion,
 		Goals:      []*Goal{},
 		Milestones: []*Milestone{},
+		Posts:      []*Post{},
 		Scenes:     []*Scene{},
 		Deltas:    []*Delta{},
 		Clues:     []*Clue{},
@@ -119,6 +120,9 @@ func normalizeStore(st *Store) {
 	}
 	if st.Milestones == nil {
 		st.Milestones = []*Milestone{}
+	}
+	if st.Posts == nil {
+		st.Posts = []*Post{}
 	}
 	if st.Scenes == nil {
 		st.Scenes = []*Scene{}
@@ -183,6 +187,17 @@ func normalizeStore(st *Store) {
 		}
 		if n := parseIDSeq(m.ID, 'M'); n > st.NextMSeq {
 			st.NextMSeq = n
+		}
+	}
+	for _, p := range st.Posts {
+		if p.Kind == "" {
+			p.Kind = PostTip
+		}
+		if p.Status == "" {
+			p.Status = PostOpen
+		}
+		if n := parseIDSeq(p.ID, 'B'); n > st.NextBSeq {
+			st.NextBSeq = n
 		}
 	}
 }

@@ -66,11 +66,12 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
      2. **顺藤摸瓜挖「论文的论文」**：对任意种子论文或已有 `C#`，用 `expnote scout --refs <id|C#> --sort oldest|cited|recent` 往回挖原始动力学根论文，用 `--cited <id|C#> --sort recent|cited` 往前追最新魔改与反驳，用 `--related <id|C#>` 横向跨题跳转；
      3. **提炼沉淀防重**：看完摘要后，只把真正有奇异机制的浓缩录入 `expnote clue "标题" --source <id> --mech "核心动力学" [--from C# --rel ref]`；看完确认是水文/换皮乐高的直接 `--dead --reason "..."` 记账防重（后续 `scout` 自动亮 `[🔎已收录]` / `[×已排除]` 徽章，支持 `--hide-seen`）。
    - **双轨挑衅与空想软提醒**：`wild` 总览的 `[WILD PROVOCATION]` 同时随机推送「12 门跨学科挑衅 × 待消化外部线索火种 `C#`」；若连续 `3` 个新物种未挂外部线索（`--clues`），`[WILD MODE]` 自动亮起外部熵源提醒（软引导不设硬门禁，保留纯第一性原理野路子）。
-4. **多话题并发分工（侦察 × 发散池 × 原子认领 × 互不连坐）**：
+4. **多话题并发分工（侦察 × 发散池 × 原子认领 × 实时公告板 × 背靠背复核）**：
    - **侦察会话**：专注 `expnote scout` 扫跨学科 arXiv + 顺 `--refs`/`--cited` 挖 1–2 跳，把高信噪比机制投喂进 `C#` 线索池（水文标 `dead` 防重）。
-   - **发散会话**：看 `expnote` 现状（`[IN FLIGHT]`、`[IDEA POOL]`、`[EXTERNAL CLUES]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." [--clues C#] --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
-   - **实验会话**：先 `expnote claim <R#> --by <名> [--note "S档验活"]` 原子认领再写代码跑实验——在 `flock` 内防撞车，若刚被别的会话领走返回退出码 `2`（`ALREADY_CLAIMED`），换领其他点子或确认对方已停后 `--force` 接管；放弃可 `unclaim`（0 轮自动退回点子池）；`freeze` / `abandon` 自动释放认领。
-   - **独立审校与互不连坐**：单条路线的触顶/连败/深度红灯仅拦自身支线，不连坐拦截其他并发路线或新点子；非认领人（如冷面证伪官）执行 `log` 不被硬拦，仅提示当前认领人。所有写入命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR`。
+   - **发散会话**：看 `expnote` 现状（`[BOARD]`、`[IN FLIGHT]`、`[IDEA POOL]`、`[EXTERNAL CLUES]`、标本与死路），用 `expnote idea "新物种" --novelty "..." --taboo "..." [--clues C#] --by <名>` 并发投喂待验点子池，不占实验坑、互不挡路。
+   - **实验会话（带事前预期与工作区提示）**：先 `expnote claim <R#> --by <名> [--expect "跑前押注预期"] [--worktree "wt-r#"] [--note "S档验活"]` 原子认领再写代码跑实验——在 `flock` 内防撞车，若刚被别的会话领走返回退出码 `2`（`ALREADY_CLAIMED`）；`--expect` 会在下次 `expnote log` 时自动快照进该条 `Run` 并清零待重设，防事后找补并凸显预期偏差。放弃可 `unclaim`（0 轮自动退回点子池）；`freeze` / `abandon` 自动释放认领。
+   - **轻量实时公告板（`B#`）**：半路发现考场标答毒药、底层数值边界、资源占用或需要下发异构破框约束（类似 Group B 反向约束）时，执行 `expnote post "短消息" --kind warn|tip|directive|sync [--ref R#,M#] [--pin] --by <名>`（`directive` 默认置顶 📌，总览只露置顶 + 最近 5 条防刷屏，处理完 `expnote post B# --resolve` 撤下）。
+   - **背靠背独立复核（`expnote verify`）**：对 `R#`/`F#`/`D#`/`M#` 记录 `--pass` 或 `--challenge` 与原始 `--evidence`，硬校验最新产物执行者不可自签 `pass`（拦截并返回退出码 `2`），总览与 `alpha` 直观亮出 `✓复核` / `⚡质疑` 徽章；单条路线红灯不连坐拦截其他并发路线。所有写入命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR`。
 5. **北极星支柱进度（`Milestone M#`）与 WILD 收敛熔断**：用 `expnote milestone` 钉住目标的核心能力支柱（`open → primitive → e2e → beaten`）与当前保持者 `Champion R#`，将“目标真进度”与微观反例 `S#` 及原始运行次数彻底分离；在 `WILD` 模式下连续冻存 `6` 个奇异标本未推进任何支柱时自动亮起 `CONVERGENCE_REQUIRED` 红灯，强制停止无尽横向组合并转入淘汰赛/收敛打榜。
 6. **双 Agent 角色在 `wild` 模式下同步切档**：Architect 负责撞碎教条与暴力杂交；Skeptic 禁止因为「总分暂输 SOTA」枪毙新物种，专攻扒皮换皮乐高与查 NaN/泄漏/假信号；孵出真物种后切回 `normal` 多种子撞 SOTA。
 
@@ -115,15 +116,19 @@ expnote scout --related <id|C#> [-n 10]                             # 横向跳�
 expnote clue ["标题" --source <id> --mech "核心机制"] [--year 2026] [--field q-bio.NC] [--from C# --rel ref|cited_by|related] [--open|--all]
 expnote clue <C#> [--attach <goal> | --detach <goal> | --dead --reason "..." | --used | --reopen]
 
-# 多话题并发点子池、认领与路线/实验/决策（按全局 ID 自动定位目标，无需切目录）
+# 多话题并发点子池、认领（含事前预期/工作区）、实时公告板、背靠背复核与路线/实验/决策
 expnote [-g slug] idea "构想" [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--clues C1] [--scenes S1] [--deltas D1] [--tag potential|interesting --why "..."] [--by 名称]
-expnote claim <R#|F#> --by <名称> [--note "验证目标"] [--breaks "..."] [--force]
+expnote claim <R#|F#> --by <名称> [--expect "跑前预期"] [--worktree "wt-r#"] [--note "验证目标"] [--breaks "..."] [--force]
 expnote unclaim <R#|F#> [--by <名称>] [--force]
-expnote [-g slug] route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--tag potential|interesting --why "..."] [--by 名称] [--candidate]
+expnote post "短消息" [--kind warn|tip|directive|sync] [--ref R#,M#] [--pin] [--by 名称]
+expnote post <B#> [--pin | --unpin | --resolve --note "说明" | --reopen]
+expnote board [--all] [--kind warn|tip|directive|sync] [--limit N]
+expnote verify <R#|F#|D#|M#> --verdict pass|challenge --by <名称> [--evidence "audit.md"] [--note "..."]  # 支持 --pass / --challenge
+expnote [-g slug] route "构想" [--clues C1] [--scenes S1] [--deltas D1] [--novelty "..." --taboo "..."] [--hybrid "R1+R3"] [--breaks "..."] [--solves "..."] [--e2e "..."] [--ceiling "..."] [--expect "..."] [--worktree "..."] [--by 名称] [--candidate]
 expnote [-g slug] mode [normal|wild]
 expnote [-g slug] audit --invariants "..." --bottleneck "..." [--by codex]
 expnote flaw "核心矛盾/攻关" --under <R#|F#> [--tag ... --why "..."] [--by 名称] [--no-focus]
-expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--by 名称] [--scenes S1] [--emerges S1] [--fails S6] [--pos "..."] [--neg "..."] [--sparks R#] [--resolve] [--quiet]
+expnote log <R#|F#> "实验与结果" --effect support|refute|inconclusive [--cost S|M|L] [--expect "显式补写预期"] [--by 名称] [--scenes S1] [--emerges S1] [--fails S6] [--pos "..."] [--neg "..."] [--sparks R#] [--resolve] [--quiet]
 expnote tag <R#|F#> <potential|interesting|none> [--why "..."]
 expnote spark <目标R#|F#> --from <来源R#|F#> "说明" [--dismiss]
 expnote decide <R#|F#> <continue|switch|backtrack|freeze|abandon|revive> [--to <ID>] [--from <ID>] [--budget N --stop-if "..."] [--pos "..."] [--neg "..."] [--lesson "..."] [--reason "..."] [--by 名称]
@@ -137,7 +142,7 @@ expnote serve [--addr 127.0.0.1:8787] [-g slug]   # 本地只读驾驶舱（三�
 expnote export --html [output.html] [-g slug]     # 导出自包含单文件 HTML 快照
 
 # 跨目标详情、搜索与旧数据迁移
-expnote show <G#|slug|R#|F#|S#|D#|C#|KEY>
+expnote show <G#|slug|R#|F#|S#|D#|C#|M#|B#|KEY>
 expnote search <关键词>
 expnote import <old/.expnote.json> [--slug name] [--dir path]
 expnote import --deltas-json <deltas.json>
@@ -145,6 +150,6 @@ expnote import --deltas-json <deltas.json>
 
 ## 6. 协作约定
 
-- 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁（含并发认领冲突 `ALREADY_CLAIMED`）。
+- 退出码：`0` 正常、`1` 参数或读写错误、`2` 触发门禁（含并发认领冲突 `ALREADY_CLAIMED` 与背靠背自签拦截 `SELF_VERIFY_BLOCKED`）。
 - 数据全部集中存储在 `~/.expnote/store.json`（内置 `flock` 排他锁 + 原子替换，支持多 Agent 跨目标与同目标多话题并发安全读写），不再污染任何代码仓库目录。可通过环境变量 `EXPNOTE_ACTOR` 自动填充 `--by`。
 - **双 Agent 科研分工边界（防越修越细）**：将「架构跃迁（Architect）」与「冷面证伪（Skeptic）」解耦——审校方专注复算真假、抓反例与打一刀杀手测试并输出根因尸检，不顺手牵引多轮局部细化微调；统筹/架构方拿到尸检后在单路线 `4` 轮配额内直接做大颗粒度结构跃迁或 `freeze/abandon` 换范式，不顺着审计细项抠小数点。

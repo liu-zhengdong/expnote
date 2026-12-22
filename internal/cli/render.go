@@ -37,6 +37,20 @@ func RenderGlobalOverview(w io.Writer, st *store.Store, includeArchived bool) {
 		fmt.Fprintf(w, "  默认目标: %s（在未绑定目录自动作为目标命令兜底；可用 expnote goal use none 清除）\n", st.GoalLabel(st.ActiveGoal))
 	}
 
+	// 0. Global / pinned board posts if any
+	if pinned, recent, extra := st.OpenBoardSummary("", 5); len(pinned) > 0 || len(recent) > 0 {
+		fmt.Fprintf(w, "\n[BOARD (全局实时公告板 | 置顶:%d 近期:%d)]\n", len(pinned), len(recent)+extra)
+		for _, p := range pinned {
+			renderCompactPostLine(w, st, p, "")
+		}
+		for _, p := range recent {
+			renderCompactPostLine(w, st, p, "")
+		}
+		if extra > 0 {
+			fmt.Fprintf(w, "  ... 其余 %d 条未关闭公告见 expnote board\n", extra)
+		}
+	}
+
 	// 1. Goals table
 	var goals []*store.Goal
 	for _, g := range st.Goals {
@@ -236,6 +250,10 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 			if m.ChampionID != "" {
 				champ = "Champion:" + m.ChampionID
 			}
+			vb := verificationBadge(m.Verifications)
+			if vb != "" {
+				champ += " | " + vb
+			}
 			fmt.Fprintf(w, "  %s %s %s  [%s | %s]\n", milestoneStageBar(m.Stage), m.ID, m.Title, milestoneStageLabel(m.Stage), champ)
 			if m.Metric != "" {
 				fmt.Fprintf(w, "      实测: %s\n", truncate(m.Metric, 120))
@@ -245,6 +263,9 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 			}
 		}
 	}
+
+	// 0b. Real-time Coordination Board (pinned warnings/directives + latest open posts)
+	renderGoalBoardSection(w, v)
 
 	// 1. Concurrent In-Flight Lanes (top priority for multi-topic collaboration)
 	fmt.Fprintf(w, "\n[IN FLIGHT (并行推进中 | %d)]\n", len(activeLanes))
@@ -397,6 +418,9 @@ func RenderOverviewWithOptions(w io.Writer, v *store.GoalView, opts RenderOption
 				label = "奇异标本"
 			}
 			meta = append(meta, label, fmt.Sprintf("%d runs/%s", subCosts.Total(), subCosts.String()))
+			if vb := verificationBadge(r.Verifications); vb != "" {
+				meta = append(meta, vb)
+			}
 			collapsed := !opts.ExpandClosed && desc > 0
 			if collapsed {
 				meta = append(meta, fmt.Sprintf("含%d个矛盾已折叠", desc))
@@ -513,6 +537,9 @@ func claimBadge(it *store.Item) string {
 	}
 	var parts []string
 	parts = append(parts, "👷 "+it.Owner)
+	if it.ClaimWorktree != "" {
+		parts = append(parts, "wt:"+it.ClaimWorktree)
+	}
 	if it.ClaimNote != "" {
 		parts = append(parts, truncate(it.ClaimNote, 28))
 	}
@@ -610,9 +637,16 @@ func renderLiveRoute(w io.Writer, v *store.GoalView, r *store.Item, opts RenderO
 	if r.StallCount > 0 && r.Status != store.StatusResolved {
 		meta = append(meta, fmt.Sprintf("连续无进展%d", r.StallCount))
 	}
+	if vb := verificationBadge(r.Verifications); vb != "" {
+		meta = append(meta, vb)
+	}
 
 	fmt.Fprintf(w, "  %s %s%s  [%s]\n",
 		r.ID, r.Title, tagMark, strings.Join(meta, " | "))
+
+	if r.ClaimExpect != "" {
+		fmt.Fprintf(w, "     ↳ 🎯 跑前预期: %s\n", r.ClaimExpect)
+	}
 
 	if r.StopIf != "" && r.ApprovedBudget > 0 {
 		if r.Probation {
@@ -780,10 +814,16 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 		if it.ClaimedAt != nil {
 			claimInfo += " (" + store.FormatRelativeAge(*it.ClaimedAt) + ")"
 		}
+		if it.ClaimWorktree != "" {
+			claimInfo += " | wt:" + it.ClaimWorktree
+		}
 		if it.ClaimNote != "" {
 			claimInfo += " | " + it.ClaimNote
 		}
 		fmt.Fprintf(w, "  当前认领: 👷 %s\n", claimInfo)
+	}
+	if it.ClaimExpect != "" {
+		fmt.Fprintf(w, "  跑前预期: 🎯 %s\n", it.ClaimExpect)
 	}
 	if it.Novelty != "" {
 		fmt.Fprintf(w, "  新物种机制: %s\n", it.Novelty)
@@ -877,7 +917,12 @@ func RenderItemDetail(w io.Writer, v *store.GoalView, it *store.Item) {
 			vStr += " -fails:" + strings.Join(r.Fails, ",")
 		}
 		fmt.Fprintf(w, "  #%d [%s | %s%s] %s\n", r.Seq, r.Effect, r.EffectiveCost(), vStr, r.Summary)
+		if r.Expected != "" {
+			fmt.Fprintf(w, "      🎯 跑前预期: %s\n", r.Expected)
+		}
 	}
+
+	renderVerificationsBlock(w, it.Verifications)
 
 	if len(it.Sparks) > 0 {
 		fmt.Fprintf(w, "\n[SPARKS (%d)]\n", len(it.Sparks))
@@ -1165,6 +1210,9 @@ func deltaStatusDisplay(st *store.Store, d *store.Delta, scopedGoalID string) (s
 	if d.Key != "" {
 		parts = append(parts, d.Key)
 	}
+	if vb := verificationBadge(d.Verifications); vb != "" {
+		parts = append(parts, vb)
+	}
 	switch d.Status {
 	case store.DeltaProven:
 		parts = append(parts, "实证胜SOTA")
@@ -1274,6 +1322,7 @@ func RenderDeltaDetail(w io.Writer, st *store.Store, d *store.Delta) {
 	if d.Status == store.DeltaRetired && d.RetireNote != "" {
 		fmt.Fprintf(w, "  归档原因: %s\n", d.RetireNote)
 	}
+	renderVerificationsBlock(w, d.Verifications)
 
 	usage := st.UsageForDelta(d.ID, "")
 	fmt.Fprintf(w, "\n[REUSE]\n")
@@ -1324,7 +1373,11 @@ func RenderAlphaList(w io.Writer, st *store.Store, filter string) {
 		if d.Key != "" {
 			keyHeader = fmt.Sprintf("%s / %s", d.ID, d.Key)
 		}
-		fmt.Fprintf(w, "  ◆ %s  [%s | %s | 来源: %s]\n", keyHeader, d.Domain, statusLabel, deltaSourceLabel(st, d))
+		vPart := ""
+		if vb := verificationBadge(d.Verifications); vb != "" {
+			vPart = " | " + vb
+		}
+		fmt.Fprintf(w, "  ◆ %s  [%s | %s | 来源: %s%s]\n", keyHeader, d.Domain, statusLabel, deltaSourceLabel(st, d), vPart)
 		fmt.Fprintf(w, "    胜过基线: %s\n", d.BeatsBaseline)
 		fmt.Fprintf(w, "    核心机制: %s\n", d.Title)
 		fmt.Fprintf(w, "    实证增益: %s\n", d.Gain)

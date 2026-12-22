@@ -122,6 +122,23 @@ const (
 	MilestoneBeaten    = "beaten"    // Beats public strong baseline under controlled budget
 )
 
+// Board post kinds & statuses (lightweight real-time coordination board).
+const (
+	PostWarn      = "warn"      // Pitfall / poisoned test / numerical boundary warning
+	PostTip       = "tip"       // Quick empirical tip or useful boundary discovery
+	PostDirective = "directive" // Heterogeneous constraint / exploration steering directive
+	PostSync      = "sync"      // Brief resource / progress sync broadcast
+
+	PostOpen     = "open"
+	PostResolved = "resolved"
+)
+
+// Peer verification verdicts (independent back-to-back verification / challenge).
+const (
+	VerdictPass      = "pass"
+	VerdictChallenge = "challenge"
+)
+
 // Decision actions.
 const (
 	DecisionContinue  = "continue"
@@ -155,9 +172,11 @@ type Store struct {
 	NextDSeq   int          `json:"next_d_seq"`
 	NextCSeq   int          `json:"next_c_seq,omitempty"`
 	NextMSeq   int          `json:"next_m_seq,omitempty"`
+	NextBSeq   int          `json:"next_b_seq,omitempty"`
 	ActiveGoal string       `json:"active_goal,omitempty"` // Optional default goal ID when cwd is unbound
 	Goals      []*Goal      `json:"goals"`
 	Milestones []*Milestone `json:"milestones,omitempty"`
+	Posts      []*Post      `json:"posts,omitempty"`
 	Scenes     []*Scene     `json:"scenes,omitempty"`
 	Deltas     []*Delta  `json:"deltas,omitempty"`
 	Clues      []*Clue   `json:"clues,omitempty"`
@@ -195,10 +214,36 @@ type Milestone struct {
 	Stage      string    `json:"stage"`                 // "open" | "primitive" | "e2e" | "beaten"
 	ChampionID string    `json:"champion_id,omitempty"` // Current best specimen/route ID (R#)
 	Metric     string    `json:"metric,omitempty"`      // Key measured metric summary of Champion
-	Gap        string    `json:"gap,omitempty"`         // Main remaining blocker to next stage
-	UpdatedRun int       `json:"updated_run,omitempty"` // Goal.TotalRuns when stage or champion last advanced
+	Gap           string         `json:"gap,omitempty"`           // Main remaining blocker to next stage
+	UpdatedRun    int            `json:"updated_run,omitempty"`   // Goal.TotalRuns when stage or champion last advanced
+	Verifications []Verification `json:"verifications,omitempty"` // Independent peer verifications / challenges
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+}
+
+// Post is a lightweight real-time board message for cross-agent warnings, tips,
+// heterogeneous directives, and sync updates without polluting structured route history.
+type Post struct {
+	ID         string    `json:"id"`                   // B1, B2...
+	GoalID     string    `json:"goal_id,omitempty"`    // Owning Goal ID (G#); empty => global broadcast
+	Kind       string    `json:"kind"`                 // "warn" | "tip" | "directive" | "sync"
+	Message    string    `json:"message"`              // Concise high-signal message
+	Refs       []string  `json:"refs,omitempty"`       // Optional referenced object IDs (R#, F#, D#, M#, S#, C#)
+	By         string    `json:"by,omitempty"`         // Author / agent name
+	Pinned     bool      `json:"pinned,omitempty"`     // Stays pinned on top of overview until unpinned/resolved
+	Status     string    `json:"status"`               // "open" | "resolved"
+	Resolution string    `json:"resolution,omitempty"` // Optional short resolution note
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Verification records an independent peer review (pass) or counterexample challenge.
+type Verification struct {
+	By        string    `json:"by"`
+	Verdict   string    `json:"verdict"`            // "pass" | "challenge"
+	Evidence  string    `json:"evidence,omitempty"` // Audit file path / reproduction trace
+	Note      string    `json:"note,omitempty"`     // Concise summary or counterexample
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Scene records a concrete real-world phenomenon, target emergent behavior, or stray
@@ -231,8 +276,9 @@ type Delta struct {
 	Scope         string    `json:"scope,omitempty"`          // Honest applicability scope / caveats
 	CodeRef       string    `json:"code_ref,omitempty"`       // Source code / file / commit entry point
 	Status        string    `json:"status"`                   // "active" | "proven" | "narrowed" | "retired"
-	VerifiedIn    []string  `json:"verified_in,omitempty"`    // Historical/external projects where verified
-	RetireNote    string    `json:"retire_note,omitempty"`    // Reason for retiring
+	VerifiedIn    []string       `json:"verified_in,omitempty"`   // Historical/external projects where verified
+	Verifications []Verification `json:"verifications,omitempty"` // Independent peer verifications / challenges
+	RetireNote    string         `json:"retire_note,omitempty"`   // Reason for retiring
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -289,13 +335,16 @@ type Item struct {
 	Positive       string     `json:"positive,omitempty"`    // Structured positive empirical evidence / vital signs
 	Negative       string     `json:"negative,omitempty"`    // Structured negative evidence / limits / dead-end boundary
 	ProposedBy     string     `json:"proposed_by,omitempty"` // Optional actor who proposed this route/flaw
-	Owner          string     `json:"owner,omitempty"`       // Active claimant/owner running this route/flaw
-	ClaimedAt      *time.Time `json:"claimed_at,omitempty"`  // Timestamp when Owner claimed this item
-	ClaimNote      string     `json:"claim_note,omitempty"`  // Optional short note for the active claim
-	Status         string     `json:"status"`
-	Tag            string    `json:"tag,omitempty"`
-	TagWhy         string    `json:"tag_why,omitempty"`
-	Runs           []Run     `json:"runs,omitempty"`
+	Owner          string         `json:"owner,omitempty"`          // Active claimant/owner running this route/flaw
+	ClaimedAt      *time.Time     `json:"claimed_at,omitempty"`     // Timestamp when Owner claimed this item
+	ClaimNote      string         `json:"claim_note,omitempty"`     // Optional short note for the active claim
+	ClaimExpect    string         `json:"claim_expect,omitempty"`   // Pre-run expectation declared before running
+	ClaimWorktree  string         `json:"claim_worktree,omitempty"` // Optional worktree/branch/GPU resource hint
+	Status         string         `json:"status"`
+	Tag            string         `json:"tag,omitempty"`
+	TagWhy         string         `json:"tag_why,omitempty"`
+	Runs           []Run          `json:"runs,omitempty"`
+	Verifications  []Verification `json:"verifications,omitempty"` // Independent peer verifications / challenges
 	StallCount     int       `json:"stall_count"`
 	LastTouchedRun int       `json:"last_touched_run"`
 	ReviewRequired bool      `json:"review_required,omitempty"`
@@ -321,6 +370,7 @@ type Spark struct {
 type Run struct {
 	Seq       int       `json:"seq"`
 	By        string    `json:"by,omitempty"`
+	Expected  string    `json:"expected,omitempty"` // Pre-run expectation snapshotted before/at logging
 	Summary   string    `json:"summary"`
 	Effect    string    `json:"effect"`
 	Cost      string    `json:"cost,omitempty"` // "S" | "M" | "L" (empty treated as "S")

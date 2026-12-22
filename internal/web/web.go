@@ -45,6 +45,7 @@ type GoalPayload struct {
 	CostCounts  map[string]int `json:"costCounts"`
 	Convergence ConvergenceDTO `json:"convergence"`
 	Milestones  []MilestoneDTO `json:"milestones"`
+	Posts       []PostDTO      `json:"posts"`
 	Routes      []RouteDTO     `json:"routes"`
 	Clues       []ClueDTO      `json:"clues"`
 	Deltas      []DeltaDTO     `json:"deltas"`
@@ -58,14 +59,34 @@ type ConvergenceDTO struct {
 }
 
 type MilestoneDTO struct {
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Criterion  string   `json:"criterion"`
-	Stage      string   `json:"stage"`
-	ChampionID string   `json:"championId"`
-	Metric     string   `json:"metric"`
-	Gap        string   `json:"gap"`
-	TargetedBy []string `json:"targetedBy"`
+	ID            string            `json:"id"`
+	Title         string            `json:"title"`
+	Criterion     string            `json:"criterion"`
+	Stage         string            `json:"stage"`
+	ChampionID    string            `json:"championId"`
+	Metric        string            `json:"metric"`
+	Gap           string            `json:"gap"`
+	TargetedBy    []string          `json:"targetedBy"`
+	Verifications []VerificationDTO `json:"verifications"`
+}
+
+type PostDTO struct {
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Message string   `json:"message"`
+	Refs    []string `json:"refs"`
+	By      string   `json:"by"`
+	Pinned  bool     `json:"pinned"`
+	Global  bool     `json:"global"`
+	Age     string   `json:"age"`
+}
+
+type VerificationDTO struct {
+	By       string `json:"by"`
+	Verdict  string `json:"verdict"`
+	Evidence string `json:"evidence"`
+	Note     string `json:"note"`
+	Age      string `json:"age"`
 }
 
 type RouteDTO struct {
@@ -77,6 +98,8 @@ type RouteDTO struct {
 	IsWild         bool              `json:"isWild"`
 	Mix            string            `json:"mix"`
 	Owner          string            `json:"owner"`
+	ClaimExpect    string            `json:"claimExpect"`
+	ClaimWorktree  string            `json:"claimWorktree"`
 	Hybrids        []string          `json:"hybrids"`
 	Clues          []string          `json:"clues"`
 	Deltas         []string          `json:"deltas"`
@@ -91,16 +114,18 @@ type RouteDTO struct {
 	NegEvidence    string            `json:"negEvidence"`
 	StructuredEv   bool              `json:"structuredEv"`
 	Runs           []RunDTO          `json:"runs"`
+	Verifications  []VerificationDTO `json:"verifications"`
 }
 
 type RunDTO struct {
-	Seq     int      `json:"seq"`
-	By      string   `json:"by"`
-	Effect  string   `json:"effect"`
-	Cost    string   `json:"cost"`
-	Summary string   `json:"summary"`
-	Emerges []string `json:"emerges"`
-	Fails   []string `json:"fails"`
+	Seq      int      `json:"seq"`
+	By       string   `json:"by"`
+	Expected string   `json:"expected"`
+	Effect   string   `json:"effect"`
+	Cost     string   `json:"cost"`
+	Summary  string   `json:"summary"`
+	Emerges  []string `json:"emerges"`
+	Fails    []string `json:"fails"`
 }
 
 type ClueDTO struct {
@@ -120,17 +145,18 @@ type ClueDTO struct {
 }
 
 type DeltaDTO struct {
-	ID      string   `json:"id"`
-	Key     string   `json:"key"`
-	Short   string   `json:"short"`
-	Title   string   `json:"title"`
-	FromID  string   `json:"fromId"`
-	Status  string   `json:"status"`
-	Beats   string   `json:"beats"`
-	Gain    string   `json:"gain"`
-	Scope   string   `json:"scope"`
-	CodeRef string   `json:"codeRef"`
-	UsedBy  []string `json:"usedBy"`
+	ID            string            `json:"id"`
+	Key           string            `json:"key"`
+	Short         string            `json:"short"`
+	Title         string            `json:"title"`
+	FromID        string            `json:"fromId"`
+	Status        string            `json:"status"`
+	Beats         string            `json:"beats"`
+	Gain          string            `json:"gain"`
+	Scope         string            `json:"scope"`
+	CodeRef       string            `json:"codeRef"`
+	UsedBy        []string          `json:"usedBy"`
+	Verifications []VerificationDTO `json:"verifications"`
 }
 
 type SceneDTO struct {
@@ -279,13 +305,14 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 				sceneStatus[sid] = "failed"
 			}
 			runs = append(runs, RunDTO{
-				Seq:     rn.Seq,
-				By:      rn.By,
-				Effect:  rn.Effect,
-				Cost:    c,
-				Summary: rn.Summary,
-				Emerges: nonNilSlice(rn.Emerges),
-				Fails:   nonNilSlice(rn.Fails),
+				Seq:      rn.Seq,
+				By:       rn.By,
+				Expected: rn.Expected,
+				Effect:   rn.Effect,
+				Cost:     c,
+				Summary:  rn.Summary,
+				Emerges:  nonNilSlice(rn.Emerges),
+				Fails:    nonNilSlice(rn.Fails),
 			})
 		}
 
@@ -309,6 +336,8 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			IsWild:         isWild,
 			Mix:            mix,
 			Owner:          r.Owner,
+			ClaimExpect:    r.ClaimExpect,
+			ClaimWorktree:  r.ClaimWorktree,
 			Hybrids:        hybrids,
 			Clues:          clues,
 			Deltas:         deltas,
@@ -323,6 +352,7 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			NegEvidence:    negEv,
 			StructuredEv:   structured,
 			Runs:           runs,
+			Verifications:  mapVerifications(r.Verifications),
 		})
 	}
 
@@ -370,17 +400,18 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			}
 		}
 		deltas = append(deltas, DeltaDTO{
-			ID:      d.ID,
-			Key:     d.Key,
-			Short:   shortDeltaName(d.Title, d.ID),
-			Title:   d.Title,
-			FromID:  d.FromID,
-			Status:  d.Status,
-			Beats:   d.BeatsBaseline,
-			Gain:    d.Gain,
-			Scope:   d.Scope,
-			CodeRef: d.CodeRef,
-			UsedBy:  usedBy,
+			ID:            d.ID,
+			Key:           d.Key,
+			Short:         shortDeltaName(d.Title, d.ID),
+			Title:         d.Title,
+			FromID:        d.FromID,
+			Status:        d.Status,
+			Beats:         d.BeatsBaseline,
+			Gain:          d.Gain,
+			Scope:         d.Scope,
+			CodeRef:       d.CodeRef,
+			UsedBy:        usedBy,
+			Verifications: mapVerifications(d.Verifications),
 		})
 	}
 
@@ -434,14 +465,30 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			}
 		}
 		milestones = append(milestones, MilestoneDTO{
-			ID:         m.ID,
-			Title:      m.Title,
-			Criterion:  m.Criterion,
-			Stage:      m.Stage,
-			ChampionID: m.ChampionID,
-			Metric:     m.Metric,
-			Gap:        m.Gap,
-			TargetedBy: targetedBy,
+			ID:            m.ID,
+			Title:         m.Title,
+			Criterion:     m.Criterion,
+			Stage:         m.Stage,
+			ChampionID:    m.ChampionID,
+			Metric:        m.Metric,
+			Gap:           m.Gap,
+			TargetedBy:    targetedBy,
+			Verifications: mapVerifications(m.Verifications),
+		})
+	}
+
+	pinnedPosts, recentPosts, _ := st.OpenBoardSummary(g.ID, 8)
+	posts := make([]PostDTO, 0, len(pinnedPosts)+len(recentPosts))
+	for _, p := range append(pinnedPosts, recentPosts...) {
+		posts = append(posts, PostDTO{
+			ID:      p.ID,
+			Kind:    p.Kind,
+			Message: p.Message,
+			Refs:    nonNilSlice(p.Refs),
+			By:      p.By,
+			Pinned:  p.Pinned,
+			Global:  p.GoalID == "",
+			Age:     store.FormatRelativeAge(p.CreatedAt),
 		})
 	}
 
@@ -459,11 +506,26 @@ func buildGoalPayload(st *store.Store, g *store.Goal) GoalPayload {
 			Triggered:      convTrig,
 		},
 		Milestones: milestones,
+		Posts:      posts,
 		Routes:     routes,
 		Clues:      clues,
 		Deltas:     deltas,
 		Scenes:     scenes,
 	}
+}
+
+func mapVerifications(list []store.Verification) []VerificationDTO {
+	out := make([]VerificationDTO, 0, len(list))
+	for _, v := range list {
+		out = append(out, VerificationDTO{
+			By:       v.By,
+			Verdict:  v.Verdict,
+			Evidence: v.Evidence,
+			Note:     v.Note,
+			Age:      store.FormatRelativeAge(v.CreatedAt),
+		})
+	}
+	return out
 }
 
 func resolvePosNeg(r *store.Item) (pos, neg string, structured bool) {

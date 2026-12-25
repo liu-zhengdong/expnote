@@ -1409,6 +1409,9 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	if v.IsEffectivelyClosed(it.ID) {
 		return nil, fmt.Errorf("%s 所属路线或节点已排除或封存为基线，不能继续记录实验", it.ID)
 	}
+	if root := v.RootRouteOf(it.ID); root != nil && root.Status == StatusResolved {
+		return nil, fmt.Errorf("路线 %s 已收口为 resolved，不能继续记录实验", root.ID)
+	}
 	if root, used, capRuns, capped := v.RouteCapExceeded(it.ID); capped {
 		msg := fmt.Sprintf("门禁拦截：路线 %s 已达 0->1 探索预算硬上限（%d/%d 轮），禁止继续在此路线上追加微调实验", root.ID, used, capRuns)
 		hint := fmt.Sprintf("已剥夺自批 continue 权；请先 expnote decide %s freeze --lesson \"成绩与架构天花板\" 封存为赛马基线（或 abandon），再立结构不同的新路线赛马", root.ID)
@@ -1445,6 +1448,14 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	}
 	if opts.Resolve && effect != EffectSupport {
 		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
+	}
+	if opts.Resolve && it.Kind == KindRoute && !HasIndependentPass(it) {
+		return nil, &GateError{
+			Code:    "VERIFY_REQUIRED",
+			ItemID:  it.ID,
+			Message: fmt.Sprintf("背靠背复核拦截：路线级 %s --resolve 须先经他人独立复核通过（禁止自判突破/解除轮次上限）", it.ID),
+			Hint:    fmt.Sprintf("请先去掉 --resolve 记录本次实验，由独立成员执行 expnote verify %s --pass --by <他人> --evidence \"...\" 后再 --resolve 收口（子矛盾 F# 的 --resolve 不受此限）", it.ID),
+		}
 	}
 	probedScenes, err := v.Store.ParseSceneIDs(opts.Scenes)
 	if err != nil {
@@ -1506,19 +1517,22 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
+	milestoneProgress := false
 	for _, mid := range advancedMilestones {
 		if m := v.Store.FindMilestone(mid); m != nil {
 			m.UpdatedRun = v.Goal.TotalRuns
 			if m.Stage == MilestoneOpen {
 				m.Stage = MilestonePrimitive
+				milestoneProgress = true
 			}
 			if m.ChampionID == "" {
 				m.ChampionID = it.ID
+				milestoneProgress = true
 			}
 			m.UpdatedAt = now
 		}
 	}
-	if len(advancedMilestones) > 0 || (it.Kind == KindRoute && opts.Resolve) {
+	if milestoneProgress || (it.Kind == KindRoute && opts.Resolve) {
 		v.ResetStallClock()
 	}
 	if posText := strings.TrimSpace(opts.Positive); posText != "" {

@@ -281,16 +281,22 @@ func checkIndependentAuthor(targetID, verifier, author string) error {
 	return nil
 }
 
-// HasVerifiedMLBreakthrough reports whether it holds an unchallenged independent
-// pass covering at least one M/L-tier support run.
-func HasVerifiedMLBreakthrough(it *Item) bool {
+// HasIndependentPass reports whether it holds an unchallenged independent peer pass.
+func HasIndependentPass(it *Item) bool {
 	if it == nil {
 		return false
 	}
 	lv := LatestVerification(it.Verifications)
-	if lv == nil || lv.Verdict != VerdictPass {
+	return lv != nil && lv.Verdict == VerdictPass
+}
+
+// HasVerifiedMLBreakthrough reports whether it holds an unchallenged independent
+// pass covering at least one M/L-tier support run.
+func HasVerifiedMLBreakthrough(it *Item) bool {
+	if !HasIndependentPass(it) {
 		return false
 	}
+	lv := LatestVerification(it.Verifications)
 	for i := len(it.Runs) - 1; i >= 0; i-- {
 		run := it.Runs[i]
 		if run.Effect != EffectSupport || (run.EffectiveCost() != CostM && run.EffectiveCost() != CostL) {

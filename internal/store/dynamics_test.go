@@ -215,6 +215,44 @@ func TestSkepticDampingKillSameFamilyAndPostmortemCap(t *testing.T) {
 	if vNorm.IsBreakthroughRoute(rn.ID) {
 		t.Fatalf("expected stale S-tier pass NOT to unlock later unverified M-tier run")
 	}
+	// Route-level --resolve without an unchallenged independent pass must be blocked (cannot self-unlock 4-run cap).
+	stRes, vRes := mustNewGoalView(t, AddGoalOptions{Mode: ModeNormal, MaxRouteRuns: 4})
+	rr, _ := vRes.AddRoute(AddRouteOptions{Title: "ResolveBypassTest", By: "banban"})
+	vRes.BumpStallClock("已有停滞")
+	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "自判S档已解决", Effect: EffectSupport, Cost: CostS, Resolve: true, By: "banban"}); !errors.As(err, &ge) || ge.Code != "VERIFY_REQUIRED" {
+		t.Fatalf("expected VERIFY_REQUIRED on unverified route --resolve, got: %v", err)
+	}
+	if rr.Status == StatusResolved || vRes.Goal.StallClock == 0 {
+		t.Fatalf("expected route still active and stall clock preserved, got status=%s clock=%d", rr.Status, vRes.Goal.StallClock)
+	}
+	// Flaw-level --resolve remains lightweight without verify.
+	ff, _ := vRes.AddFlaw(AddFlawOptions{Title: "局部小矛盾", UnderID: rr.ID, By: "banban"})
+	if _, err := vRes.LogRun(LogOptions{ItemID: ff.ID, Summary: "局部已修好", Effect: EffectSupport, Cost: CostS, Resolve: true, By: "banban"}); err != nil {
+		t.Fatalf("flaw --resolve should stay allowed without verify, got: %v", err)
+	}
+	// Repeated --advances on an already-primitive championed milestone must not reset stall clock.
+	m1, _ := stRes.AddMilestone(AddMilestoneOptions{GoalID: vRes.Goal.ID, Title: "支柱1", Stage: MilestonePrimitive, ChampionID: rr.ID})
+	vRes.BumpStallClock("再记一次停滞")
+	clockBefore := vRes.Goal.StallClock
+	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "重复刷advances", Effect: EffectSupport, Cost: CostS, Advances: m1.ID, By: "banban"}); err != nil {
+		t.Fatalf("LogRun with repeated advances failed: %v", err)
+	}
+	if vRes.Goal.StallClock != clockBefore {
+		t.Fatalf("expected repeated --advances not to reset stall clock, got %d vs %d", vRes.Goal.StallClock, clockBefore)
+	}
+	// After independent verify --pass, route --resolve succeeds and closes route to further runs.
+	if _, err := stRes.VerifyTarget(VerifyOptions{TargetID: rr.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/final.json"}); err != nil {
+		t.Fatalf("verify pass failed: %v", err)
+	}
+	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "收口完成", Effect: EffectSupport, Cost: CostM, Resolve: true, By: "banban"}); err != nil {
+		t.Fatalf("verified route --resolve failed: %v", err)
+	}
+	if rr.Status != StatusResolved || vRes.Goal.StallClock != 0 {
+		t.Fatalf("expected route resolved and stall clock reset, got status=%s clock=%d", rr.Status, vRes.Goal.StallClock)
+	}
+	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "收口后继续偷跑", Effect: EffectSupport, Cost: CostS, By: "banban"}); err == nil {
+		t.Fatalf("expected LogRun on already-resolved route to be rejected")
+	}
 	if _, err := v.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionFreeze, Lesson: "保旧强但U2弱"}); err != nil {
 		t.Fatalf("Freeze R1: %v", err)
 	}

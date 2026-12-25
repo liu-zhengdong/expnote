@@ -35,7 +35,7 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
 2. **按 Meta Method 选下一刀实验**：
    - **随阶段翻转配比（与同台赛马纪律）**：
      - `0->1 找范式期`（尚无路线通过无卡顿 `M/L` 档端到端验证）：**单路线硬封顶 `4` 轮（`max_route_runs=4`）**，优先**多范式同台赛马（Showdown）**比较结构本质不同的架构，严禁在低天花板路线上抠 `0.005` 小数点连雕 10 轮。
-     - `1->10 突破放大期`（已有路线最新端到端为 `M/L` 档 `support` 或已 `--resolve`，且旗下无未解卡顿子矛盾）：70–80% 预算集中打穿主路线，留小额 `S` 档防近视探针。
+     - `1->10 突破放大期`（已有路线最新端到端为 `M/L` 档 `support` 且经独立 `verify --pass` 复核，或已 `--resolve`，且旗下无未解卡顿子矛盾）：70–80% 预算集中打穿主路线，留小额 `S` 档防近视探针。
      - `撞墙复审期`（当前分支卡顿、深度 ≥2、或触及 `max_route_runs` 硬上限）：冻结当前路线重预算，先做架构天花板拷问——上限见底直接 `freeze` 或 `abandon`，拉出结构本质不同的新路线（优先参考 `[PROVEN DELTAS]`）。
    - **Kill Cheap First**：优先验证「致命程度 / 验证成本」最高的命门前提。
    - **三档解锁禁越级**：`S`（快探针/反例）→ `M`（中等开发对照）→ `L`（长程/正式卷，须已过 `S/M` 且已接回端到端）。
@@ -66,7 +66,7 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
    - 路线关闭无换代、目标级离线诊断（`expnote log G# "离线排查/预审摘要"`，纳入账本防账外空转）或已封存标本离线尸检均让 `stall_clock + 1`；
    - 触顶 `4/4` 直接触发 **`PHASE_LOCKED`** 锁死继续试错与离线拆因，仅开放三条合法出口：① `expnote audit` 物理破前提、② `expnote mode normal` 切档收敛、③ **立即停车交人类拍板**（人工改前提后 `expnote decide G# resume --reason "..." --by human` 解锁）。
 4. **双 Agent 审校阻尼上限（`--kill` / `--same-family` / 1 轮尸检帽）**：
-   - 独立复核 `expnote verify` 严禁作者自签 `pass`（`SELF_VERIFY_BLOCKED`）；
+   - 独立复核 `expnote verify` 强制附带 `--evidence` 或 `--note` 核验依据，严禁作者自签 `pass`（`SELF_VERIFY_BLOCKED`）与无署名目标绕过（`AUTHOR_REQUIRED`）；
    - 审校质疑（`--challenge`）支持 `--action fix|kill`（快捷 `--kill`）与 `--family <族>` / `--same-family <R#>`：抓到同骨架换皮直接强制归族并用 `--kill` 一刀判死+锁定该盆地；
    - 已封存 `baseline` 标本**最多允许 `1` 轮离线尸检**（第 2 轮直接拦截 `POSTMORTEM_CAP_REACHED`），强制转向 `expnote audit` 沉淀物理不变件或停机交人，切断双 Agent 原地拉锯极限环。
 5. **外部论文寻迹（`expnote scout` & `C#`）与多话题并发分工**：

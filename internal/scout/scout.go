@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 const (
 	DefaultArXivBaseURL    = "https://export.arxiv.org/api/query"
 	DefaultOpenAlexBaseURL = "https://api.openalex.org"
-	defaultUserAgent       = "expnote-cli/1.0 (https://github.com/liuzhengdong/expnote)"
+	defaultUserAgent       = "expnote-cli/1.0 (https://github.com/liu-zhengdong/expnote)"
 )
 
 // Paper represents a normalized external academic paper returned by arXiv or OpenAlex.

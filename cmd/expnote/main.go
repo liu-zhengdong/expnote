@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/liuzhengdong/expnote/internal/cli"
+	"github.com/liu-zhengdong/expnote/internal/cli"
 )
 
 func main() {

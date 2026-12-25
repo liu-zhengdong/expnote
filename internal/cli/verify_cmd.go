@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 func cmdVerify(gf globalFlags, args []string, stdout, stderr io.Writer) int {

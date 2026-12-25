@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/liuzhengdong/expnote/internal/scout"
+	"github.com/liu-zhengdong/expnote/internal/scout"
 )
 
 func TestCLIScoutClueAndWildExternalEntropyWorkflow(t *testing.T) {

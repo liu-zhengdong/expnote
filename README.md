@@ -21,7 +21,7 @@
    - `abandon` 排除路线必填 `--lesson` 死因教训，永久留在 `[EXCLUDED ROUTES & LESSONS]`；`freeze` 封存为 `[BASELINES]` 赛马对照基线。
 5. **多话题并发协作与背靠背审校阻尼（`idea` + `claim` / `unclaim` + `verify`）**：
    - 同一研究目标支持多个独立会话并行推进：发散会话并发用 `expnote idea "..."`（等价 `route --candidate`）往 `[IDEA POOL]` 投喂新物种/备选构想；实验会话用 `expnote claim <R#> --by <名称> [--note "..."]` 在 `flock` 锁内原子认领进入 `[IN FLIGHT]`（已被他人领走返回退出码 `2` 防撞车）。
-   - **背靠背独立复核与阻尼上限（`expnote verify`）**：对 `R#` / `F#` / `D#` / `M#` 记录 `--pass` / `--challenge` / `--kill` 与 `--evidence`，硬拦截最新产物执行者自签 `pass`（退出码 `2`）；质疑支持 `--action fix|kill` 与 `--family` / `--same-family <R#>` 强制纠偏归族并锁定盆地；已封存 `baseline` 离线尸检硬封顶 `1` 轮（`POSTMORTEM_CAP_REACHED`），切断双 Agent 原地极限环。
+   - **背靠背独立复核与阻尼上限（`expnote verify`）**：对 `R#` / `F#` / `D#` / `M#` 记录 `--pass` / `--challenge` / `--kill`，均必填 `--evidence` 或 `--note` 核验依据；硬拦截作者自签 `pass` 与无署名路线绕过（退出码 `2`），`normal` 模式下 `1->10` 突破解锁须经独立 `verify --pass` 复核；质疑支持 `--action fix|kill` 与 `--family` / `--same-family <R#>` 强制纠偏归族并锁定盆地；已封存 `baseline` 离线尸检硬封顶 `1` 轮（`POSTMORTEM_CAP_REACHED`），切断双 Agent 原地极限环。
    - 单条路线的触顶/连败/深度红灯仅阻塞自身支线，不连坐拦截其他并发路线或新点子；所有命令支持 `--by` 或环境变量 `EXPNOTE_ACTOR` 记录参与者。
 6. **四项动力学防死胡同硬势场与三阶破框**：
    - **有限生态位守恒**：活标本/基线设上限（`WILD=3` / `NORMAL=5`），满额后 `decide R# freeze` 必须显式 `--evict <旧R#>` 淘汰换代，消灭无代价标本堆积。
@@ -46,6 +46,8 @@
 ## 构建与安装
 
 ```bash
+go install github.com/liu-zhengdong/expnote/cmd/expnote@latest
+# 或本地源码编译：
 go build -o ~/.local/bin/expnote ./cmd/expnote
 ```
 

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 //go:embed dashboard.html

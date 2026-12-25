@@ -254,6 +254,7 @@ type Verification struct {
 	Verdict        string    `json:"verdict"`                   // "pass" | "challenge"
 	Action         string    `json:"action,omitempty"`          // "fix" | "kill" (for challenge)
 	AssignedFamily string    `json:"assigned_family,omitempty"` // Optional skeptic family reclassification
+	RunSeq         int       `json:"run_seq,omitempty"`         // Latest Item run seq covered by this verification
 	Evidence       string    `json:"evidence,omitempty"`        // Audit file path / reproduction trace
 	Note           string    `json:"note,omitempty"`            // Concise summary or counterexample
 	CreatedAt      time.Time `json:"created_at"`

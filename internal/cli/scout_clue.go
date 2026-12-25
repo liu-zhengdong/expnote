@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/liuzhengdong/expnote/internal/scout"
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/scout"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 // newScoutClient can be overridden in tests to inject a mock HTTP server.

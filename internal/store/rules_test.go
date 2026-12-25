@@ -191,23 +191,38 @@ func TestAbandonRequiresLessonAndSwitchBacktrack(t *testing.T) {
 }
 
 func TestBudgetPhaseCostAggregationAndHints(t *testing.T) {
-	_, v := mustNewGoalView(t, AddGoalOptions{MaxDepth: 3, MaxStall: 3, MaxRouteRuns: 6})
-	r1, _ := v.AddRoute(AddRouteOptions{Title: "原型路线"})
+	st, v := mustNewGoalView(t, AddGoalOptions{MaxDepth: 3, MaxStall: 3, MaxRouteRuns: 4})
+	r1, _ := v.AddRoute(AddRouteOptions{Title: "原型路线", By: "banban"})
 	r2, _ := v.AddRoute(AddRouteOptions{Title: "高潜力路线", EndToEnd: "端到端", Tag: TagPotential, TagWhy: "理论极简", Candidate: true})
 	_ = r2
 
 	if v.ResearchPhase() != PhaseExplore {
 		t.Fatalf("expected PhaseExplore, got %s", v.ResearchPhase())
 	}
-	res, err := v.LogRun(LogOptions{ItemID: r1.ID, Summary: "直接跑大模型", Effect: EffectSupport, Cost: CostL})
+	res, err := v.LogRun(LogOptions{ItemID: r1.ID, Summary: "直接跑大模型", Effect: EffectSupport, Cost: CostL, By: "banban"})
 	if err != nil {
 		t.Fatalf("LogRun L failed: %v", err)
 	}
 	if res.BudgetWarning == "" {
 		t.Fatalf("expected prototype L-tier budget warning")
 	}
-	if v.ResearchPhase() != PhaseExploit {
-		t.Fatalf("expected PhaseExploit after direct M/L support, got %s", v.ResearchPhase())
+	// Self-reported M/L support alone must NOT unlock 1->10 breakthrough or bypass the 4-run cap.
+	if v.ResearchPhase() != PhaseExplore || v.IsBreakthroughRoute(r1.ID) {
+		t.Fatalf("expected PhaseExplore before independent verify --pass, got phase=%s breakthrough=%v", v.ResearchPhase(), v.IsBreakthroughRoute(r1.ID))
+	}
+	// Once an independent peer verifies the M/L support run with evidence, 1->10 breakthrough unlocks.
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r1.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/e2e.json"}); err != nil {
+		t.Fatalf("independent verify pass failed: %v", err)
+	}
+	if v.ResearchPhase() != PhaseExploit || !v.IsBreakthroughRoute(r1.ID) {
+		t.Fatalf("expected PhaseExploit after independent verify pass, got phase=%s", v.ResearchPhase())
+	}
+	// A subsequent challenge revokes breakthrough status.
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r1.ID, By: "codex", Verdict: VerdictChallenge, Note: "发现数据泄漏"}); err != nil {
+		t.Fatalf("challenge failed: %v", err)
+	}
+	if v.IsBreakthroughRoute(r1.ID) {
+		t.Fatalf("expected breakthrough revoked after challenge")
 	}
 }
 

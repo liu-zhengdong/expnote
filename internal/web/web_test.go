@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 func TestBuildPayloadAndRenderHTML(t *testing.T) {

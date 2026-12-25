@@ -77,8 +77,8 @@ func (st *Store) VerifyTarget(opts VerifyOptions) (*VerifyResult, error) {
 	}
 	ev := strings.TrimSpace(opts.Evidence)
 	note := strings.TrimSpace(opts.Note)
-	if verdict == VerdictChallenge && ev == "" && note == "" {
-		return nil, fmt.Errorf("提出独立质疑 (--verdict challenge) 时须提供 --note 或 --evidence 说明反例依据")
+	if ev == "" && note == "" {
+		return nil, fmt.Errorf("独立复核 (--verdict %s) 须提供 --evidence 或 --note 说明核验依据", verdict)
 	}
 
 	now := time.Now().UTC()
@@ -97,6 +97,9 @@ func (st *Store) VerifyTarget(opts VerifyOptions) (*VerifyResult, error) {
 			if err := checkIndependentAuthor(it.ID, by, itemAuthor(it)); err != nil {
 				return nil, err
 			}
+		}
+		if len(it.Runs) > 0 {
+			ver.RunSeq = it.Runs[len(it.Runs)-1].Seq
 		}
 		var assignedFam, exhaustedFam string
 		phaseLocked := false
@@ -259,7 +262,15 @@ func itemAuthor(it *Item) string {
 }
 
 func checkIndependentAuthor(targetID, verifier, author string) error {
-	if author != "" && strings.EqualFold(author, verifier) {
+	if strings.TrimSpace(author) == "" {
+		return &GateError{
+			Code:    "AUTHOR_REQUIRED",
+			ItemID:  targetID,
+			Message: fmt.Sprintf("背靠背复核拦截：%s 尚无署名作者（未 claim 且实验记录未带 --by），无法验证复核者 %s 是否独立", targetID, verifier),
+			Hint:    fmt.Sprintf("请先由执行方署名（expnote claim %s --by <执行者> 或 log 时带 --by / 设置 EXPNOTE_ACTOR），再由他人独立签 pass", targetID),
+		}
+	}
+	if strings.EqualFold(author, verifier) {
 		return &GateError{
 			Code:    "SELF_VERIFY_BLOCKED",
 			ItemID:  targetID,
@@ -268,6 +279,32 @@ func checkIndependentAuthor(targetID, verifier, author string) error {
 		}
 	}
 	return nil
+}
+
+// HasVerifiedMLBreakthrough reports whether it holds an unchallenged independent
+// pass covering at least one M/L-tier support run.
+func HasVerifiedMLBreakthrough(it *Item) bool {
+	if it == nil {
+		return false
+	}
+	lv := LatestVerification(it.Verifications)
+	if lv == nil || lv.Verdict != VerdictPass {
+		return false
+	}
+	for i := len(it.Runs) - 1; i >= 0; i-- {
+		run := it.Runs[i]
+		if run.Effect != EffectSupport || (run.EffectiveCost() != CostM && run.EffectiveCost() != CostL) {
+			continue
+		}
+		if lv.RunSeq > 0 {
+			if run.Seq <= lv.RunSeq {
+				return true
+			}
+		} else if !lv.CreatedAt.Before(run.CreatedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 // LatestVerification returns the most recent verification entry if any.

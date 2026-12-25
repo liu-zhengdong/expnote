@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/liuzhengdong/expnote/internal/scout"
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/scout"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 // RenderOptions controls overview rendering behavior.

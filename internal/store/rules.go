@@ -1020,6 +1020,8 @@ func (v *GoalView) isSubtreeStalledFlaw(itemID string) bool {
 }
 
 // IsBreakthroughRoute reports whether routeID qualifies for 1->10 exploit status.
+// Requires either StatusResolved or a latest M/L-tier support run backed by an
+// unchallenged independent peer verification pass (so executors cannot self-unlock the route cap).
 func (v *GoalView) IsBreakthroughRoute(routeID string) bool {
 	if v.IsWild() {
 		return false
@@ -1041,7 +1043,10 @@ func (v *GoalView) IsBreakthroughRoute(routeID string) bool {
 		return false
 	}
 	latest := r.Runs[len(r.Runs)-1]
-	return latest.Effect == EffectSupport && (latest.EffectiveCost() == CostM || latest.EffectiveCost() == CostL)
+	if latest.Effect != EffectSupport || (latest.EffectiveCost() != CostM && latest.EffectiveCost() != CostL) {
+		return false
+	}
+	return HasVerifiedMLBreakthrough(r)
 }
 
 // BreakthroughRoutes returns live routes that genuinely earned 1->10 exploit status.

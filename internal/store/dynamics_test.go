@@ -185,10 +185,35 @@ func TestSkepticDampingKillSameFamilyAndPostmortemCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddRoute R1: %v", err)
 	}
+	// Pass without evidence or note must be rejected.
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r1.ID, By: "codex", Verdict: VerdictPass}); err == nil {
+		t.Fatalf("expected pass without evidence/note to fail")
+	}
 	// Self-verify pass must remain blocked.
 	var ge *GateError
-	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r1.ID, By: "banban", Verdict: VerdictPass}); !errors.As(err, &ge) || ge.Code != "SELF_VERIFY_BLOCKED" {
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r1.ID, By: "banban", Verdict: VerdictPass, Note: "自查通过"}); !errors.As(err, &ge) || ge.Code != "SELF_VERIFY_BLOCKED" {
 		t.Fatalf("expected SELF_VERIFY_BLOCKED, got: %v", err)
+	}
+	// Anonymous route (no author on route/claim/runs) cannot bypass self-verify check.
+	rAnon, err := v.AddRoute(AddRouteOptions{
+		Title: "AnonRoute", Family: "anon-family", Novelty: "匿名探索", Taboo: "破教条",
+	})
+	if err != nil {
+		t.Fatalf("AddRoute anon: %v", err)
+	}
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: rAnon.ID, By: "codex", Verdict: VerdictPass, Note: "复核"}); !errors.As(err, &ge) || ge.Code != "AUTHOR_REQUIRED" {
+		t.Fatalf("expected AUTHOR_REQUIRED on anonymous route, got: %v", err)
+	}
+	// A stale S-tier pass must not unlock a later unverified M-tier support run.
+	stNorm, vNorm := mustNewGoalView(t, AddGoalOptions{Mode: ModeNormal, MaxRouteRuns: 4})
+	rn, _ := vNorm.AddRoute(AddRouteOptions{Title: "NormalRoute", By: "banban"})
+	_, _ = vNorm.LogRun(LogOptions{ItemID: rn.ID, Summary: "S探针通过", Effect: EffectSupport, Cost: CostS, By: "banban"})
+	if _, err := stNorm.VerifyTarget(VerifyOptions{TargetID: rn.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/s.json"}); err != nil {
+		t.Fatalf("S-tier pass failed: %v", err)
+	}
+	_, _ = vNorm.LogRun(LogOptions{ItemID: rn.ID, Summary: "自报M档通过", Effect: EffectSupport, Cost: CostM, By: "banban"})
+	if vNorm.IsBreakthroughRoute(rn.ID) {
+		t.Fatalf("expected stale S-tier pass NOT to unlock later unverified M-tier run")
 	}
 	if _, err := v.Decide(DecideOptions{ItemID: r1.ID, Action: DecisionFreeze, Lesson: "保旧强但U2弱"}); err != nil {
 		t.Fatalf("Freeze R1: %v", err)

@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/liuzhengdong/expnote/internal/store"
+	"github.com/liu-zhengdong/expnote/internal/store"
 )
 
 const (

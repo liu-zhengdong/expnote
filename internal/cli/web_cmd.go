@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/liuzhengdong/expnote/internal/web"
+	"github.com/liu-zhengdong/expnote/internal/web"
 )
 
 func cmdExport(gf globalFlags, args []string, stdout, stderr io.Writer) int {

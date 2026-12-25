@@ -1227,8 +1227,7 @@ func cmdAudit(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 		return rErr == nil, rErr
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
+		return handleRuleError(err, v, stdout, stderr)
 	}
 	fmt.Fprintf(stdout, "已记录三阶破框物理不变件审计 #%d（%s | 覆盖 %s）\n  共享不变件: %s\n  共同痛点:   %s\n\n",
 		audit.Seq, v.Store.GoalLabel(v.Goal.ID), strings.Join(audit.Routes, ", "), audit.SharedInvariants, audit.CommonBottleneck)
@@ -1554,8 +1553,7 @@ func cmdScene(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			return true, nil
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
+			return handleRuleError(err, nil, stdout, stderr)
 		}
 		fmt.Fprintln(stdout, msg)
 		if !*quiet {
@@ -1649,13 +1647,14 @@ func cmdDelta(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	retire := fs.Bool("retire", false, "归档该小武器")
 	reopen := fs.Bool("reopen", false, "将已归档的小武器恢复")
 	reason := fs.String("reason", "", "归档原因")
+	by := fs.String("by", "", "操作者名称（--prove 升级 proven 须先独立 verify --pass，人工拍板可传 --by human）")
 	provenOnly := fs.Bool("proven", false, "列表模式只看已实证胜过公开基线的武器")
 	all := fs.Bool("all", false, "查看列表时包含已归档小武器")
 	quiet := fs.Bool("quiet", false, "修改后不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"prove": true, "promote": true, "narrow": true, "retire": true, "reopen": true, "proven": true, "all": true, "quiet": true, "h": true, "help": true},
-		map[string]bool{"from": true, "gain": true, "scope": true, "code": true, "title": true, "key": true, "domain": true, "beats": true, "our-delta": true, "reason": true},
+		map[string]bool{"from": true, "gain": true, "scope": true, "code": true, "title": true, "key": true, "domain": true, "beats": true, "our-delta": true, "reason": true, "by": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -1742,6 +1741,7 @@ func cmdDelta(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 					Gain:          *gain,
 					Scope:         *scope,
 					CodeRef:       *codeRef,
+					By:            resolveActor(*by),
 				})
 				if pErr != nil {
 					return false, pErr
@@ -1809,8 +1809,7 @@ func cmdDelta(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			return true, nil
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
+			return handleRuleError(err, nil, stdout, stderr)
 		}
 		fmt.Fprintln(stdout, msg)
 		if !*quiet {

@@ -66,6 +66,7 @@ description: 用独立的全局多目标 `expnote` CLI（`~/.expnote/store.json`
    - 路线关闭无换代、目标级离线诊断（`expnote log G# "离线排查/预审摘要"`，纳入账本防账外空转）或已封存标本离线尸检均让 `stall_clock + 1`；
    - 触顶 `4/4` 直接触发 **`PHASE_LOCKED`** 锁死继续试错与离线拆因，仅开放三条合法出口：① `expnote audit` 物理破前提、② `expnote mode normal` 切档收敛、③ **立即停车交人类拍板**（人工改前提后 `expnote decide G# resume --reason "..." --by human` 解锁）。
 4. **双 Agent 审校阻尼上限（`--kill` / `--same-family` / 1 轮尸检帽）**：
+   - **自报层 vs 背书层统一边界**：过程记录（`route / idea / log / flaw / delta(active)`，`log --advances M#` 仅记标签）不解除硬门禁也不归零时钟；所有特权跃迁（`1->10` 解锁 4 轮上限、路线 `--resolve`、`milestone` 升阶/封王、淘汰 Champion 归零时钟、`delta --prove`、`audit` 破框）统一要求独立第三方 `verify --pass`（或单人/人工 `--by human`），`decide G# resume` 仅限 `--by human`，`mode` 仅在 `wild -> normal` 收敛时重置时钟；
    - 独立复核 `expnote verify` 强制附带 `--evidence` 或 `--note` 核验依据，严禁作者自签 `pass`（`SELF_VERIFY_BLOCKED`）与无署名目标绕过（`AUTHOR_REQUIRED`）；
    - 审校质疑（`--challenge`）支持 `--action fix|kill`（快捷 `--kill`）与 `--family <族>` / `--same-family <R#>`：抓到同骨架换皮直接强制归族并用 `--kill` 一刀判死+锁定该盆地；
    - 已封存 `baseline` 标本**最多允许 `1` 轮离线尸检**（第 2 轮直接拦截 `POSTMORTEM_CAP_REACHED`），强制转向 `expnote audit` 沉淀物理不变件或停机交人，切断双 Agent 原地拉锯极限环。

@@ -102,7 +102,7 @@ func TestMilestoneProgressAndWildConvergenceFuse(t *testing.T) {
 	// milestone progress trigger premise audit + PHASE_LOCKED after 4 stalls; verify milestone advance clears alerts.
 	for i := 1; i <= 3; i++ {
 		fam := "fam-" + string(rune('0'+i))
-		if code, _, errStr := run("route", "物种", "--family", fam, "--novelty", "新机制", "--taboo", "破教条", "--targets", "M1", "--quiet"); code != ExitOK {
+		if code, _, errStr := run("route", "物种", "--family", fam, "--novelty", "新机制", "--taboo", "破教条", "--targets", "M1", "--by", "banban", "--quiet"); code != ExitOK {
 			t.Fatalf("route %d failed: %s", i, errStr)
 		}
 		rid := "R" + string(rune('0'+i))
@@ -117,7 +117,14 @@ func TestMilestoneProgressAndWildConvergenceFuse(t *testing.T) {
 		t.Fatalf("expected PREMISE_AUDIT_REQUIRED after 3 closed wild routes, got code=%d out=%s", code, outStr)
 	}
 
-	// Advancing milestone M1 resets stall clock and marks R3 as champion.
+	// Unverified milestone promotion must be blocked by VERIFY_REQUIRED (ExitGate).
+	if code, _, _ := run("milestone", "M1", "--stage", "primitive", "--champion", "R3"); code != ExitGate {
+		t.Fatalf("expected ExitGate for unverified milestone update, got %d", code)
+	}
+	// Independent verify --pass on R3 unlocks milestone promotion, resetting stall clock.
+	if code, _, errStr := run("verify", "R3", "--pass", "--by", "codex", "--evidence", "results/r3.json", "--quiet"); code != ExitOK {
+		t.Fatalf("verify R3 failed (%d): %s", code, errStr)
+	}
 	if code, _, errStr := run("milestone", "M1", "--stage", "primitive", "--champion", "R3", "--metric", "0休克+0噪声膨胀", "--gap", "待验长流复利"); code != ExitOK {
 		t.Fatalf("milestone update failed (%d): %s", code, errStr)
 	}

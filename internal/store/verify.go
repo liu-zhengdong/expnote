@@ -281,13 +281,53 @@ func checkIndependentAuthor(targetID, verifier, author string) error {
 	return nil
 }
 
+// IsHumanActor reports whether actor represents an explicit human decision/sign-off.
+func IsHumanActor(actor string) bool {
+	return strings.EqualFold(strings.TrimSpace(actor), "human")
+}
+
+// HasVerifiedPass reports whether list holds an unchallenged independent peer pass.
+func HasVerifiedPass(list []Verification) bool {
+	lv := LatestVerification(list)
+	return lv != nil && lv.Verdict == VerdictPass
+}
+
 // HasIndependentPass reports whether it holds an unchallenged independent peer pass.
 func HasIndependentPass(it *Item) bool {
-	if it == nil {
-		return false
+	return it != nil && HasVerifiedPass(it.Verifications)
+}
+
+// RequireVerified enforces the unified upstream Claim vs Verified Truth boundary:
+// privileged transitions (resolving a route, advancing/crowning a milestone, evicting
+// a champion to reset stall clock, or promoting a delta to proven) require either an
+// unchallenged independent peer pass or explicit human sign-off (--by human).
+func RequireVerified(targetID, actionLabel, by string, verified bool, hintTarget string) error {
+	if verified || IsHumanActor(by) {
+		return nil
 	}
-	lv := LatestVerification(it.Verifications)
-	return lv != nil && lv.Verdict == VerdictPass
+	if strings.TrimSpace(hintTarget) == "" {
+		hintTarget = targetID
+	}
+	return &GateError{
+		Code:    "VERIFY_REQUIRED",
+		ItemID:  targetID,
+		Message: fmt.Sprintf("背书门禁拦截：%s 属于特权状态跃迁，须先经他人独立复核通过（禁止执行者自报解锁/封王/升格）", actionLabel),
+		Hint:    fmt.Sprintf("请先由独立成员核对原始产物后执行 expnote verify %s --pass --by <他人> --evidence \"...\"；单人模式或人工拍板可显式加 --by human", hintTarget),
+	}
+}
+
+// RequireHuman enforces that human-only phase transitions (such as unlocking PHASE_LOCKED)
+// cannot be self-approved by an agent.
+func RequireHuman(targetID, actionLabel, by string) error {
+	if IsHumanActor(by) {
+		return nil
+	}
+	return &GateError{
+		Code:    "HUMAN_REQUIRED",
+		ItemID:  targetID,
+		Message: fmt.Sprintf("人类裁决门禁拦截：%s 仅允许人类拍板执行（收到 --by %q）", actionLabel, strings.TrimSpace(by)),
+		Hint:    fmt.Sprintf("请由人类确认调整前提后显式传 --by human 执行"),
+	}
 }
 
 // HasVerifiedMLBreakthrough reports whether it holds an unchallenged independent

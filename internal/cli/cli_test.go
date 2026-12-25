@@ -103,8 +103,12 @@ func TestCLIDeltaSingleTrackCrossGoalReuseProveAndAlpha(t *testing.T) {
 		t.Fatalf("cross-goal delta reuse failed (%d): %s %s", code, out, errOut)
 	}
 
-	// Prove D1 in place (no external DB needed!).
-	code, out, errOut = runCLI(t, storePath, "delta", "D1", "--prove", "--key", "ALPHA-ROT", "--domain", "backbone", "--beats", "Gated DeltaNet")
+	// Prove D1 without verification is blocked (ExitGate), then passes after --by human sign-off.
+	code, _, _ = runCLI(t, storePath, "delta", "D1", "--prove", "--key", "ALPHA-ROT", "--domain", "backbone", "--beats", "Gated DeltaNet")
+	if code != ExitGate {
+		t.Fatalf("expected ExitGate for unverified delta --prove, got %d", code)
+	}
+	code, out, errOut = runCLI(t, storePath, "delta", "D1", "--prove", "--key", "ALPHA-ROT", "--domain", "backbone", "--beats", "Gated DeltaNet", "--by", "human")
 	if code != ExitOK || !strings.Contains(out, "ALPHA-ROT") {
 		t.Fatalf("delta --prove failed (%d): %s %s", code, out, errOut)
 	}

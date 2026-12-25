@@ -19,11 +19,12 @@ func cmdMilestone(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 	metric := fs.String("metric", "", "保持者关键实测数字摘要")
 	gap := fs.String("gap", "", "距离下一阶段的核心未破缺口")
 	titleFlag := fs.String("title", "", "更新已有支柱标题")
+	by := fs.String("by", "", "操作者名称（支柱升阶/封王须先独立 verify --pass，单人/人工拍板可传 --by human）")
 	quiet := fs.Bool("quiet", false, "修改后不自动附带打印总览")
 
 	ordered := reorderArgs(args,
 		map[string]bool{"quiet": true, "h": true, "help": true},
-		map[string]bool{"bar": true, "criterion": true, "stage": true, "champion": true, "metric": true, "gap": true, "title": true},
+		map[string]bool{"bar": true, "criterion": true, "stage": true, "champion": true, "metric": true, "gap": true, "title": true, "by": true},
 	)
 	if err := fs.Parse(ordered); err != nil {
 		return ExitError
@@ -83,7 +84,13 @@ func cmdMilestone(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			return ExitError
 		}
 		var updated *store.Milestone
+		var v *store.GoalView
 		st, err := store.WithLock(path, func(st *store.Store) (bool, error) {
+			if m := st.FindMilestone(mid); m != nil {
+				if g := st.FindGoal(m.GoalID); g != nil {
+					v = st.ViewForGoal(g)
+				}
+			}
 			var uErr error
 			updated, uErr = st.UpdateMilestone(store.UpdateMilestoneOptions{
 				ID:           mid,
@@ -93,6 +100,7 @@ func cmdMilestone(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 				ChampionID:   *champion,
 				Metric:       *metric,
 				Gap:          *gap,
+				By:           resolveActor(*by),
 				SetTitle:     visited["title"],
 				SetCriterion: setCrit,
 				SetStage:     visited["stage"],
@@ -103,8 +111,7 @@ func cmdMilestone(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			return uErr == nil, uErr
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "错误: %v\n", err)
-			return ExitError
+			return handleRuleError(err, v, stdout, stderr)
 		}
 		fmt.Fprintf(stdout, "🎯 已更新北极星支柱 %s [%s]: %s\n", updated.ID, milestoneStageLabel(updated.Stage), updated.Title)
 		if updated.ChampionID != "" {
@@ -154,12 +161,12 @@ func cmdMilestone(gf globalFlags, args []string, stdout, stderr io.Writer) int {
 			ChampionID: *champion,
 			Metric:     *metric,
 			Gap:        *gap,
+			By:         resolveActor(*by),
 		})
 		return rErr == nil, rErr
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "错误: %v\n", err)
-		return ExitError
+		return handleRuleError(err, v, stdout, stderr)
 	}
 	fmt.Fprintf(stdout, "🎯 已添加北极星支柱 %s (%s | %s): %s\n", created.ID, v.Store.GoalLabel(v.Goal.ID), milestoneStageLabel(created.Stage), created.Title)
 	if !*quiet {

@@ -22,6 +22,7 @@ func TestCarryingCapacityAndEvictionDynamics(t *testing.T) {
 			Family:  fam,
 			Novelty: "dyn-" + fam,
 			Taboo:   "taboo-" + fam,
+			By:      "banban",
 		})
 		if err != nil {
 			t.Fatalf("AddRoute %s: %v", fam, err)
@@ -30,6 +31,9 @@ func TestCarryingCapacityAndEvictionDynamics(t *testing.T) {
 			t.Fatalf("Freeze %s: %v", r.ID, err)
 		}
 		if i == 1 {
+			if _, err := st.VerifyTarget(VerifyOptions{TargetID: r.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/r2.json"}); err != nil {
+				t.Fatalf("Verify R2: %v", err)
+			}
 			if _, err := st.UpdateMilestone(UpdateMilestoneOptions{
 				ID: m1.ID, ChampionID: r.ID, SetChampion: true,
 			}); err != nil {
@@ -43,7 +47,7 @@ func TestCarryingCapacityAndEvictionDynamics(t *testing.T) {
 
 	// Launch R4 in a new family; freezing without --evict must be blocked by BASELINE_CAP_REACHED.
 	r4, err := v.AddRoute(AddRouteOptions{
-		Title: "Species D", Family: "fam-d", Novelty: "dyn-d", Taboo: "taboo-d",
+		Title: "Species D", Family: "fam-d", Novelty: "dyn-d", Taboo: "taboo-d", By: "banban",
 	})
 	if err != nil {
 		t.Fatalf("AddRoute R4: %v", err)
@@ -54,8 +58,15 @@ func TestCarryingCapacityAndEvictionDynamics(t *testing.T) {
 		t.Fatalf("expected BASELINE_CAP_REACHED, got: %v", err)
 	}
 
-	// Evicting current Champion R2 succeeds, marks R2 abandoned+EvictedBy=R4, and resets StallClock!
+	// Evicting current Champion R2 without independent verification on R4 is blocked by VERIFY_REQUIRED.
 	v.Goal.StallClock = 2
+	if _, err := v.Decide(DecideOptions{ItemID: r4.ID, Action: DecisionFreeze, EvictID: "R2", Lesson: "自称胜过 R2"}); !errors.As(err, &ge) || ge.Code != "VERIFY_REQUIRED" {
+		t.Fatalf("expected VERIFY_REQUIRED when evicting champion without verify, got: %v", err)
+	}
+	// Once R4 is independently verified, evicting Champion R2 succeeds and resets StallClock!
+	if _, err := st.VerifyTarget(VerifyOptions{TargetID: r4.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/r4.json"}); err != nil {
+		t.Fatalf("Verify R4: %v", err)
+	}
 	if _, err := v.Decide(DecideOptions{ItemID: r4.ID, Action: DecisionFreeze, EvictID: "R2", Lesson: "胜过 R2 长流表现"}); err != nil {
 		t.Fatalf("Freeze with --evict R2 failed: %v", err)
 	}
@@ -119,6 +130,12 @@ func TestFamilyRepulsionAndWildTier3Audit(t *testing.T) {
 		t.Fatalf("expected PREMISE_AUDIT_REQUIRED in WILD after 3 closed routes, got: %v", err)
 	}
 
+	// Self-audit by latest route author or anonymous audit must be rejected.
+	if _, err := v.AddPremiseAudit(PremiseAuditOptions{
+		SharedInvariants: "x", CommonBottleneck: "y",
+	}); !errors.As(err, &ge) || ge.Code != "AUTHOR_REQUIRED" {
+		t.Fatalf("expected AUTHOR_REQUIRED on anonymous audit, got: %v", err)
+	}
 	// Audit + --breaks unlocks even a new route (and resets stall clock).
 	if _, err := v.AddPremiseAudit(PremiseAuditOptions{
 		SharedInvariants: "542K 纯冷启单遍字节流",
@@ -161,6 +178,18 @@ func TestStallClockOfflineLogAndPhaseLockExits(t *testing.T) {
 		Title: "新物种", Family: "new-fam", Novelty: "x", Taboo: "y",
 	}); !errors.As(err, &ge) || ge.Code != "PHASE_LOCKED" {
 		t.Fatalf("expected PHASE_LOCKED on active route, got: %v", err)
+	}
+
+	// No-op `mode wild` while already in WILD must NOT clear PHASE_LOCKED or StallClock!
+	if _, err := v.SetMode(ModeWild); err != nil {
+		t.Fatalf("SetMode wild: %v", err)
+	}
+	if !v.Goal.PhaseLocked || v.Goal.StallClock != 4 {
+		t.Fatalf("expected no-op mode wild to keep PhaseLocked & StallClock=4, got locked=%v clock=%d", v.Goal.PhaseLocked, v.Goal.StallClock)
+	}
+	// Non-human cannot self-unlock PHASE_LOCKED via resume.
+	if _, err := v.UnlockGoal("banban", "自批解锁"); !errors.As(err, &ge) || ge.Code != "HUMAN_REQUIRED" {
+		t.Fatalf("expected HUMAN_REQUIRED on agent resume, got: %v", err)
 	}
 
 	// Sanctioned exit #3: human resume unlocks PHASE_LOCKED and resets StallClock.
@@ -230,15 +259,26 @@ func TestSkepticDampingKillSameFamilyAndPostmortemCap(t *testing.T) {
 	if _, err := vRes.LogRun(LogOptions{ItemID: ff.ID, Summary: "局部已修好", Effect: EffectSupport, Cost: CostS, Resolve: true, By: "banban"}); err != nil {
 		t.Fatalf("flaw --resolve should stay allowed without verify, got: %v", err)
 	}
-	// Repeated --advances on an already-primitive championed milestone must not reset stall clock.
-	m1, _ := stRes.AddMilestone(AddMilestoneOptions{GoalID: vRes.Goal.ID, Title: "支柱1", Stage: MilestonePrimitive, ChampionID: rr.ID})
+	// Claim-layer `log --advances M#` must NOT mutate Milestone stage/champion or reset stall clock.
+	m1, err := stRes.AddMilestone(AddMilestoneOptions{GoalID: vRes.Goal.ID, Title: "支柱1"})
+	if err != nil {
+		t.Fatalf("AddMilestone open: %v", err)
+	}
 	vRes.BumpStallClock("再记一次停滞")
 	clockBefore := vRes.Goal.StallClock
-	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "重复刷advances", Effect: EffectSupport, Cost: CostS, Advances: m1.ID, By: "banban"}); err != nil {
-		t.Fatalf("LogRun with repeated advances failed: %v", err)
+	if _, err := vRes.LogRun(LogOptions{ItemID: rr.ID, Summary: "自报advances", Effect: EffectSupport, Cost: CostS, Advances: m1.ID, By: "banban"}); err != nil {
+		t.Fatalf("LogRun with advances failed: %v", err)
 	}
-	if vRes.Goal.StallClock != clockBefore {
-		t.Fatalf("expected repeated --advances not to reset stall clock, got %d vs %d", vRes.Goal.StallClock, clockBefore)
+	if vRes.Goal.StallClock != clockBefore || m1.Stage != MilestoneOpen || m1.ChampionID != "" {
+		t.Fatalf("expected log --advances to stay claim-only, got clock=%d stage=%s champ=%s", vRes.Goal.StallClock, m1.Stage, m1.ChampionID)
+	}
+	// Self-audit by the latest closed route's author is blocked by SELF_VERIFY_BLOCKED.
+	stAudit, vAudit := mustNewGoalView(t, AddGoalOptions{Mode: ModeNormal})
+	_ = stAudit
+	ra, _ := vAudit.AddRoute(AddRouteOptions{Title: "ClosedByBanban", By: "banban"})
+	_, _ = vAudit.Decide(DecideOptions{ItemID: ra.ID, Action: DecisionAbandon, Lesson: "失败"})
+	if _, err := vAudit.AddPremiseAudit(PremiseAuditOptions{SharedInvariants: "inv", CommonBottleneck: "bn", Auditor: "banban"}); !errors.As(err, &ge) || ge.Code != "SELF_VERIFY_BLOCKED" {
+		t.Fatalf("expected SELF_VERIFY_BLOCKED on self-audit, got: %v", err)
 	}
 	// After independent verify --pass, route --resolve succeeds and closes route to further runs.
 	if _, err := stRes.VerifyTarget(VerifyOptions{TargetID: rr.ID, By: "codex", Verdict: VerdictPass, Evidence: "results/final.json"}); err != nil {

@@ -43,17 +43,20 @@ func (v *GoalView) EffectiveMaxRouteRuns() int {
 }
 
 // SetMode switches the goal between "normal" and "wild" exploration modes.
-// Switching modes is a sanctioned phase transition that resets the stall clock.
+// Only a genuine convergence transition from WILD -> NORMAL resets the stall clock.
 func (v *GoalView) SetMode(raw string) (string, error) {
 	mode, err := NormalizeMode(raw)
 	if err != nil {
 		return "", err
 	}
+	prev := v.EffectiveMode()
 	v.Goal.Mode = mode
 	if mode == ModeWild && v.Goal.Config.WildRouteRuns <= 0 {
 		v.Goal.Config.WildRouteRuns = DefaultWildRouteRuns
 	}
-	v.ResetStallClock()
+	if prev == ModeWild && mode == ModeNormal {
+		v.ResetStallClock()
+	}
 	now := time.Now().UTC()
 	v.Goal.UpdatedAt = now
 	v.Store.UpdatedAt = now
@@ -358,6 +361,25 @@ func (v *GoalView) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, err
 	if len(closed) == 0 {
 		return nil, fmt.Errorf("当前尚无已封存或已排除路线可供抽取共享不变件")
 	}
+	auditor := strings.TrimSpace(opts.Auditor)
+	if auditor == "" {
+		return nil, &GateError{
+			Code:    "AUTHOR_REQUIRED",
+			ItemID:  v.Goal.ID,
+			Message: "三阶破框审计 (audit) 必须注明独立审计者（--by <他人> 或 --by human），禁止匿名重置停滞时钟",
+			Hint:    "请由独立审校方执行 expnote audit --invariants \"...\" --bottleneck \"...\" --by codex（或人工 --by human）",
+		}
+	}
+	if !IsHumanActor(auditor) {
+		if latestAuthor := itemAuthor(closed[len(closed)-1]); latestAuthor != "" && strings.EqualFold(latestAuthor, auditor) {
+			return nil, &GateError{
+				Code:    "SELF_VERIFY_BLOCKED",
+				ItemID:  v.Goal.ID,
+				Message: fmt.Sprintf("背靠背审计拦截：最近封闭路线 %s 的执行者正是 %s，禁止自审破框并清零停滞时钟", closed[len(closed)-1].ID, latestAuthor),
+				Hint:    "请交由独立审计方（如 --by codex）或人类（--by human）执行 expnote audit",
+			}
+		}
+	}
 	ids := make([]string, 0, len(closed))
 	for _, r := range closed {
 		ids = append(ids, r.ID)
@@ -368,7 +390,7 @@ func (v *GoalView) AddPremiseAudit(opts PremiseAuditOptions) (*PremiseAudit, err
 		Routes:           ids,
 		SharedInvariants: inv,
 		CommonBottleneck: bn,
-		Auditor:          strings.TrimSpace(opts.Auditor),
+		Auditor:          auditor,
 		CreatedAt:        now,
 	}
 	v.Goal.PremiseAudits = append(v.Goal.PremiseAudits, audit)
@@ -1449,12 +1471,9 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 	if opts.Resolve && effect != EffectSupport {
 		return nil, fmt.Errorf("--resolve 只能与 --effect support 搭配使用（不能把未支持或反驳的结果标为已解决）")
 	}
-	if opts.Resolve && it.Kind == KindRoute && !HasIndependentPass(it) {
-		return nil, &GateError{
-			Code:    "VERIFY_REQUIRED",
-			ItemID:  it.ID,
-			Message: fmt.Sprintf("背靠背复核拦截：路线级 %s --resolve 须先经他人独立复核通过（禁止自判突破/解除轮次上限）", it.ID),
-			Hint:    fmt.Sprintf("请先去掉 --resolve 记录本次实验，由独立成员执行 expnote verify %s --pass --by <他人> --evidence \"...\" 后再 --resolve 收口（子矛盾 F# 的 --resolve 不受此限）", it.ID),
+	if opts.Resolve && it.Kind == KindRoute {
+		if err := RequireVerified(it.ID, fmt.Sprintf("路线级 %s --resolve 收口", it.ID), opts.By, HasIndependentPass(it), it.ID); err != nil {
+			return nil, err
 		}
 	}
 	probedScenes, err := v.Store.ParseSceneIDs(opts.Scenes)
@@ -1517,22 +1536,9 @@ func (v *GoalView) LogRun(opts LogOptions) (*LogResult, error) {
 		CreatedAt: now,
 	}
 	it.Runs = append(it.Runs, run)
-	milestoneProgress := false
-	for _, mid := range advancedMilestones {
-		if m := v.Store.FindMilestone(mid); m != nil {
-			m.UpdatedRun = v.Goal.TotalRuns
-			if m.Stage == MilestoneOpen {
-				m.Stage = MilestonePrimitive
-				milestoneProgress = true
-			}
-			if m.ChampionID == "" {
-				m.ChampionID = it.ID
-				milestoneProgress = true
-			}
-			m.UpdatedAt = now
-		}
-	}
-	if milestoneProgress || (it.Kind == KindRoute && opts.Resolve) {
+	// Claim layer: --advances M# only tags the run record; promoting a Milestone's stage/champion
+	// or resetting stall_clock goes strictly through the single verified entry UpdateMilestone.
+	if it.Kind == KindRoute && opts.Resolve {
 		v.ResetStallClock()
 	}
 	if posText := strings.TrimSpace(opts.Positive); posText != "" {
@@ -1837,24 +1843,24 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 		// Enforce finite ecological niche (carrying capacity) on baseline specimens.
 		baselines := v.ActiveBaselines()
 		capVal := v.EffectiveMaxBaselines()
+		evictRef := strings.TrimSpace(opts.EvictID)
+		if capVal > 0 && len(baselines) >= capVal && evictRef == "" {
+			ids := make([]string, 0, len(baselines))
+			for _, b := range baselines {
+				ids = append(ids, b.ID)
+			}
+			if len(ids) > 6 {
+				ids = append(ids[:6], fmt.Sprintf("...共%d个", len(baselines)))
+			}
+			return nil, &GateError{
+				Code:    "BASELINE_CAP_REACHED",
+				ItemID:  it.ID,
+				Message: fmt.Sprintf("生态位守恒拦截：当前活标本/基线已达上限 %d/%d（%s），禁止无代价无限冻存", len(baselines), capVal, strings.Join(ids, ", ")),
+				Hint:    fmt.Sprintf("请横向对比后指定被淘汰旧标本：expnote decide %s freeze --evict <旧R#> --lesson \"胜过旧标本的依据\"；若打不赢现有标本请直接 abandon", it.ID),
+			}
+		}
 		evictedChampion := false
-		if capVal > 0 && len(baselines) >= capVal {
-			evictRef := strings.TrimSpace(opts.EvictID)
-			if evictRef == "" {
-				ids := make([]string, 0, len(baselines))
-				for _, b := range baselines {
-					ids = append(ids, b.ID)
-				}
-				if len(ids) > 6 {
-					ids = append(ids[:6], fmt.Sprintf("...共%d个", len(baselines)))
-				}
-				return nil, &GateError{
-					Code:    "BASELINE_CAP_REACHED",
-					ItemID:  it.ID,
-					Message: fmt.Sprintf("生态位守恒拦截：当前活标本/基线已达上限 %d/%d（%s），禁止无代价无限冻存", len(baselines), capVal, strings.Join(ids, ", ")),
-					Hint:    fmt.Sprintf("请横向对比后指定被淘汰旧标本：expnote decide %s freeze --evict <旧R#> --lesson \"胜过旧标本的依据\"；若打不赢现有标本请直接 abandon", it.ID),
-				}
-			}
+		if evictRef != "" {
 			victim := v.FindItem(evictRef)
 			if victim == nil || victim.Kind != KindRoute || victim.Status != StatusBaseline {
 				return nil, fmt.Errorf("--evict 必须指定本目标下处于 baseline 状态的旧标本路线 ID（收到 %q）", evictRef)
@@ -1863,25 +1869,11 @@ func (v *GoalView) Decide(opts DecideOptions) (*Decision, error) {
 				return nil, fmt.Errorf("--evict 不能指向正在封存的路线自身 %s", it.ID)
 			}
 			evictedChampion = v.isMilestoneChampion(victim.ID)
-			victim.Status = StatusAbandoned
-			victim.EvictedBy = it.ID
-			evictNote := fmt.Sprintf("[被 %s 生态位淘汰换代] %s", it.ID, lesson)
-			if strings.TrimSpace(victim.Lesson) != "" {
-				victim.Lesson = victim.Lesson + " | " + evictNote
-			} else {
-				victim.Lesson = evictNote
+			if evictedChampion {
+				if err := RequireVerified(it.ID, fmt.Sprintf("以 %s 淘汰支柱保持者 %s 并归零停滞时钟", it.ID, victim.ID), opts.By, HasIndependentPass(it), it.ID); err != nil {
+					return nil, err
+				}
 			}
-			victim.UpdatedAt = time.Now().UTC()
-			targetID = victim.ID
-		} else if evictRef := strings.TrimSpace(opts.EvictID); evictRef != "" {
-			victim := v.FindItem(evictRef)
-			if victim == nil || victim.Kind != KindRoute || victim.Status != StatusBaseline {
-				return nil, fmt.Errorf("--evict 必须指定本目标下处于 baseline 状态的旧标本路线 ID（收到 %q）", evictRef)
-			}
-			if victim.ID == it.ID {
-				return nil, fmt.Errorf("--evict 不能指向正在封存的路线自身 %s", it.ID)
-			}
-			evictedChampion = v.isMilestoneChampion(victim.ID)
 			victim.Status = StatusAbandoned
 			victim.EvictedBy = it.ID
 			evictNote := fmt.Sprintf("[被 %s 生态位淘汰换代] %s", it.ID, lesson)

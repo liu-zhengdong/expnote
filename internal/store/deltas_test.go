@@ -45,7 +45,7 @@ func TestDeltaUnifiedSingleTrackCrossGoalReuseAndProve(t *testing.T) {
 		t.Fatalf("expected cross-goal usage to include %s, got %+v", r2.ID, usage)
 	}
 
-	// Prove D1 enforces required beats-SOTA bar.
+	// Prove D1 enforces required beats-SOTA bar AND independent verification (or --by human).
 	if _, err := st.ProveDelta(ProveDeltaOptions{DeltaRef: "D1", Domain: "streaming-memory"}); err == nil {
 		t.Fatalf("expected ProveDelta without --beats to fail")
 	}
@@ -57,6 +57,18 @@ func TestDeltaUnifiedSingleTrackCrossGoalReuseAndProve(t *testing.T) {
 		Gain:          "3种子全100%",
 		Scope:         "合成流已证",
 		CodeRef:       "src/elastic.py:42",
+	}); err == nil {
+		t.Fatalf("expected unverified ProveDelta without --by human to fail")
+	}
+	if _, err := st.ProveDelta(ProveDeltaOptions{
+		DeltaRef:      "D1",
+		Key:           "ALPHA-ELASTIC",
+		Domain:        "streaming-memory",
+		BeatsBaseline: "Titans / Fast-Weight MLP",
+		Gain:          "3种子全100%",
+		Scope:         "合成流已证",
+		CodeRef:       "src/elastic.py:42",
+		By:            "human",
 	}); err != nil {
 		t.Fatalf("ProveDelta failed: %v", err)
 	}

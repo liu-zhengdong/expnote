@@ -25,9 +25,9 @@ func TestUnknownFlagsRejectedInsteadOfSwallowedIntoTitle(t *testing.T) {
 		t.Fatalf("expected ExitError rejecting --bypasses, got code=%d err=%s", code, errStr)
 	}
 
-	// Unknown flag --by on delta command must also fail cleanly.
-	if code, _, errStr := run("delta", "某小武器", "--by", "斑斑"); code != ExitError || !strings.Contains(errStr, "by") {
-		t.Fatalf("expected ExitError rejecting delta --by, got code=%d err=%s", code, errStr)
+	// Unknown flag on delta command must also fail cleanly.
+	if code, _, errStr := run("delta", "某小武器", "--bogus-flag", "斑斑"); code != ExitError || !strings.Contains(errStr, "bogus-flag") {
+		t.Fatalf("expected ExitError rejecting delta --bogus-flag, got code=%d err=%s", code, errStr)
 	}
 
 	// Negative numbers and content after `--` must still work as normal positional args.

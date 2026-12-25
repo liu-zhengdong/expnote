@@ -124,6 +124,9 @@ func (v *GoalView) checkPhaseLockGate() error {
 
 // UnlockGoal explicitly releases PHASE_LOCKED after human premise review or deliberate reset.
 func (v *GoalView) UnlockGoal(by, reason string) (*Decision, error) {
+	if err := RequireHuman(v.Goal.ID, fmt.Sprintf("解除 %s 相变锁死 (resume)", v.Goal.ID), by); err != nil {
+		return nil, err
+	}
 	r := strings.TrimSpace(reason)
 	if r == "" {
 		return nil, fmt.Errorf("解除相变锁死 (resume) 必须通过 --reason 写明人类拍板或调整后的前提")

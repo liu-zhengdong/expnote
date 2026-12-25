@@ -88,6 +88,7 @@ type AddMilestoneOptions struct {
 	ChampionID string
 	Metric     string
 	Gap        string
+	By         string
 }
 
 // AddMilestone creates a new North Star capability pillar under a Goal.
@@ -105,12 +106,22 @@ func (st *Store) AddMilestone(opts AddMilestoneOptions) (*Milestone, error) {
 		return nil, err
 	}
 	champID := strings.TrimSpace(opts.ChampionID)
+	var champItem *Item
 	if champID != "" {
-		it := st.FindItem(champID)
-		if it == nil {
+		champItem = st.FindItem(champID)
+		if champItem == nil {
 			return nil, fmt.Errorf("未找到保持者路线/节点 %q", champID)
 		}
-		champID = it.ID
+		champID = champItem.ID
+	}
+	if stage != MilestoneOpen || champID != "" {
+		hintTarget := champID
+		if hintTarget == "" {
+			hintTarget = g.ID
+		}
+		if err := RequireVerified(g.ID, fmt.Sprintf("新建支柱直接设为 [%s] / 封王 %s", stage, champID), opts.By, HasIndependentPass(champItem), hintTarget); err != nil {
+			return nil, err
+		}
 	}
 
 	st.NextMSeq++
@@ -143,6 +154,7 @@ type UpdateMilestoneOptions struct {
 	ChampionID   string
 	Metric       string
 	Gap          string
+	By           string
 	SetTitle     bool
 	SetCriterion bool
 	SetStage     bool
@@ -157,8 +169,47 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 	if m == nil {
 		return nil, fmt.Errorf("未找到北极星支柱 %q", opts.ID)
 	}
+	nextStage := m.Stage
+	if opts.SetStage {
+		stage, err := NormalizeMilestoneStage(opts.Stage)
+		if err != nil {
+			return nil, err
+		}
+		nextStage = stage
+	}
+	nextChampID := m.ChampionID
+	var nextChampItem *Item
+	if opts.SetChampion {
+		champ := strings.TrimSpace(opts.ChampionID)
+		if champ == "" || strings.EqualFold(champ, "none") {
+			nextChampID = ""
+		} else {
+			it := st.FindItem(champ)
+			if it == nil {
+				return nil, fmt.Errorf("未找到保持者路线/节点 %q", champ)
+			}
+			nextChampID = it.ID
+			nextChampItem = it
+		}
+	} else if nextChampID != "" {
+		nextChampItem = st.FindItem(nextChampID)
+	}
+
+	stageUpgraded := opts.SetStage && milestoneStageRank(nextStage) > milestoneStageRank(m.Stage)
+	champChanged := opts.SetChampion && nextChampID != "" && nextChampID != m.ChampionID
+	if stageUpgraded || champChanged {
+		verified := HasVerifiedPass(m.Verifications) || HasIndependentPass(nextChampItem)
+		hintTarget := m.ID
+		if nextChampID != "" {
+			hintTarget = nextChampID
+		}
+		if err := RequireVerified(m.ID, fmt.Sprintf("推进支柱 %s（stage=%s, champion=%s）", m.ID, nextStage, nextChampID), opts.By, verified, hintTarget); err != nil {
+			return nil, err
+		}
+	}
+
 	advanced := false
-	realProgress := false
+	realProgress := stageUpgraded || champChanged
 	if opts.SetTitle {
 		t := strings.TrimSpace(opts.Title)
 		if t == "" {
@@ -170,33 +221,16 @@ func (st *Store) UpdateMilestone(opts UpdateMilestoneOptions) (*Milestone, error
 		m.Criterion = strings.TrimSpace(opts.Criterion)
 	}
 	if opts.SetStage {
-		stage, err := NormalizeMilestoneStage(opts.Stage)
-		if err != nil {
-			return nil, err
-		}
-		if stage != m.Stage {
+		if nextStage != m.Stage {
 			advanced = true
-			if milestoneStageRank(stage) > milestoneStageRank(m.Stage) {
-				realProgress = true
-			}
 		}
-		m.Stage = stage
+		m.Stage = nextStage
 	}
 	if opts.SetChampion {
-		champ := strings.TrimSpace(opts.ChampionID)
-		if champ == "" || strings.EqualFold(champ, "none") {
-			m.ChampionID = ""
-		} else {
-			it := st.FindItem(champ)
-			if it == nil {
-				return nil, fmt.Errorf("未找到保持者路线/节点 %q", champ)
-			}
-			if it.ID != m.ChampionID {
-				advanced = true
-				realProgress = true
-			}
-			m.ChampionID = it.ID
+		if nextChampID != m.ChampionID && nextChampID != "" {
+			advanced = true
 		}
+		m.ChampionID = nextChampID
 	}
 	if opts.SetMetric {
 		m.Metric = strings.TrimSpace(opts.Metric)

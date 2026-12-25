@@ -223,6 +223,7 @@ type ProveDeltaOptions struct {
 	Gain          string
 	Scope         string
 	CodeRef       string
+	By            string
 }
 
 // ProveDelta upgrades a vetted delta to `proven` in place after enforcing the beats-SOTA bar.
@@ -288,6 +289,15 @@ func (st *Store) ProveDelta(opts ProveDeltaOptions) (*Delta, error) {
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("升级为 proven 正向武器门禁拦截，缺少必填项：%s", strings.Join(missing, "、"))
+	}
+	verified := HasVerifiedPass(d.Verifications)
+	if !verified && d.FromID != "" {
+		if src := st.FindItem(d.FromID); src != nil {
+			verified = HasIndependentPass(src)
+		}
+	}
+	if err := RequireVerified(d.ID, fmt.Sprintf("武器 %s 升格为 proven（胜过公开强基线）", d.ID), opts.By, verified, d.ID); err != nil {
+		return nil, err
 	}
 
 	now := time.Now().UTC()
